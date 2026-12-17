@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0e14">
+  <title>XS-SyncReel · 观影大厅</title>
+  <link rel="icon" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/assets/app.css?v=9">
+  <script defer src="/assets/vendor/hls.min.js?v=175"></script>
+  <script type="module" src="/assets/app.js?v=9"></script>
+</head>
+<body data-view="lobby">
+  <header class="topbar">
+    <div class="wrap bar">
+      <a class="brand" href="#home"><img src="/assets/favicon.svg" alt="" width="39" height="36">XS-SyncReel</a>
+      <nav aria-label="主导航">
+        <a href="#home" id="lobbyNav" aria-current="page"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#home"></use></svg>观影大厅</a>
+        <a href="#rooms" id="libraryNav"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#screen"></use></svg>我的房间</a>
+      </nav>
+      <button id="helpButton" aria-label="使用帮助"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#help"></use></svg><span>使用帮助</span></button>
+      <button class="button glass" id="topAction"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#user"></use></svg><span>登录 / 注册</span></button>
+    </div>
+  </header>
+  <main>
+    <section id="lobby">
+      <div class="hero">
+        <div id="landscape" aria-hidden="true"><img src="/assets/comet.jpg" class="hero-art comet" alt="" fetchpriority="high"></div>
+        <div class="wrap hero-inner">
+          <div class="intro">
+            <h1>距离再远，<br>也能<span>一起看<svg viewBox="0 0 212 17" preserveAspectRatio="none" aria-hidden="true"><path d="M2 14Q69 -5 203 4L210 8Q98 4 8 16L13 13Z"/></svg></span>。</h1>
+            <p>同步播放，实时聊天。和朋友共享一间私人放映厅。</p>
+            <div class="cta">
+              <button class="button primary" id="createRoomButton"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"></use></svg>创建房间</button>
+              <button class="button glass" id="joinRoomButton"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#join"></use></svg>加入房间</button>
+            </div>
+          </div>
+          <div class="switcher" role="group" aria-label="切换大厅场景">
+            <span id="sceneName" aria-live="polite">星落山野</span>
+            <button class="round" id="prevScene" aria-label="上一个场景"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#prev"></use></svg></button>
+            <button class="round" id="nextScene" aria-label="下一个场景"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#next"></use></svg></button>
+          </div>
+        </div>
+      </div>
+      <div class="wrap gallery">
+        <div class="heading">
+          <h2><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#clapper"></use></svg>放映厅场景</h2>
+          <button id="randomScene" class="text-action"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#swap"></use></svg>随机选景</button>
+        </div>
+        <div class="tiles" id="sceneList"></div>
+      </div>
+    </section>
+    <section id="library" class="wrap page" hidden>
+      <div class="heading shelf">
+        <h1>我的房间</h1>
+        <div class="row">
+          <button class="button" id="libraryJoin"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#join"></use></svg>加入房间</button>
+          <button class="button primary" id="libraryCreate"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"></use></svg>创建房间</button>
+        </div>
+      </div>
+      <div class="heading filters">
+        <div class="row" role="group" aria-label="房间筛选">
+          <button data-filter="all" aria-pressed="true">全部</button>
+          <button data-filter="owned" aria-pressed="false">我创建的</button>
+          <button data-filter="joined" aria-pressed="false">我加入的</button>
+        </div>
+        <button id="refreshRooms" class="text-action"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#refresh"></use></svg>刷新</button>
+      </div>
+      <div id="roomsList" class="tiles" aria-live="polite"></div>
+      <button class="button" id="loadMore" hidden>加载更多</button>
+    </section>
+    <section id="theater" class="wrap page" hidden>
+      <header class="heading theater-heading">
+        <button class="round" id="backToRooms" aria-label="返回"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#back"></use></svg></button>
+        <div class="room-title">
+          <h1 id="roomTitle"></h1>
+          <div id="roomDetails"></div>
+        </div>
+        <button class="button primary" id="roomInvite"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#invite"></use></svg>邀请朋友</button>
+        <button class="round" id="roomSettings" aria-label="房间设置" title="房间设置"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#settings"></use></svg></button>
+      </header>
+      <div class="cinema">
+        <div class="stage">
+          <div id="frame" tabindex="0" aria-label="同步播放器">
+            <video id="video" playsinline preload="metadata"></video>
+            <div id="videoPoster"></div>
+            <div id="emptyRoom">
+              <h2 id="waitingTitle">今天看点什么？</h2>
+              <button class="button primary" id="emptyAddSource"></button>
+            </div>
+            <button class="play-overlay" id="bigPlay" aria-label="播放" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg></button>
+            <div class="controls" id="controls" hidden>
+              <input id="seekBar" aria-label="播放进度" type="range" min="0" max="1000" value="0">
+              <div class="row">
+                <button id="playPause" aria-label="播放"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg></button>
+                <span id="timecode">00:00 / 00:00</span>
+                <span id="syncLabel"></span>
+                <button id="volumeButton" aria-label="静音"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#volume"></use></svg></button>
+                <input id="volume" aria-label="音量" type="range" min="0" max="1" step="0.05" value="1">
+                <button id="fullscreenButton" aria-label="全屏"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#full"></use></svg></button>
+              </div>
+            </div>
+          </div>
+          <div class="now row">
+            <div class="grow">
+              <h2 id="mediaTitle"></h2>
+              <p id="mediaDetails" role="status"></p>
+            </div>
+            <button id="readyButton" class="button primary" hidden>准备播放</button>
+            <button id="sourceButton" class="button" hidden></button>
+          </div>
+        </div>
+        <aside class="rail">
+          <div class="tabs" role="group" aria-label="房间面板">
+            <button data-tab="chat"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#chat"></use></svg>聊天</button>
+            <button data-tab="members"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#people"></use></svg>成员<span id="memberCount"></span></button>
+            <button data-tab="sources"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#list"></use></svg>片源<span id="sourceCount"></span></button>
+          </div>
+          <section id="chatPanel" class="tab-panel">
+            <div id="chatLines" role="log"></div>
+            <form id="chatForm">
+              <input id="chatInput" aria-label="聊天消息" maxlength="300" placeholder="聊聊这部影片…" autocomplete="off" required>
+              <button type="submit" aria-label="发送"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#send"></use></svg></button>
+            </form>
+          </section>
+          <section id="membersPanel" class="tab-panel" hidden>
+            <p id="memberSummary"></p>
+            <div id="membersList"></div>
+          </section>
+          <section id="sourcesPanel" class="tab-panel" aria-label="片源" hidden>
+            <div id="sourceList"></div>
+          </section>
+        </aside>
+      </div>
+      <input id="bindLocal" type="file" accept="video/*" hidden>
+    </section>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <button class="round dismiss" aria-label="关闭" id="dismiss"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#close"></use></svg></button>
+    <div id="dialogContent"></div>
+  </dialog>
+  <div id="toast" role="status"></div>
+</body>
+</html>

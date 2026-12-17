@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080c10">
+  <title>XS-SyncReel · 页面风格预览</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080c10;
+      --panel: #10171d;
+      --panel-2: #151e25;
+      --line: rgba(216, 231, 236, .09);
+      --text: #edf3f2;
+      --muted: #87959a;
+      --soft: #b8c4c4;
+      --mint: #b6f1d0;
+      --mint-ink: #10251d;
+      --amber: #e7b879;
+      --radius: 18px;
+      font-family: "DM Sans", "Atkinson Hyperlegible Next", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; background: var(--bg); color: var(--text); }
+    button, input { font: inherit; }
+    button { color: inherit; cursor: pointer; }
+    .app-shell { display: grid; grid-template-columns: 242px minmax(0, 1fr); min-height: 100vh; }
+    .sidebar { display: flex; flex-direction: column; padding: 25px 17px 18px; border-right: 1px solid var(--line); background: #0a0f13; }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 0 10px 34px; }
+    .brand-mark { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid rgba(182,241,208,.25); border-radius: 11px; color: var(--mint); font-size: 12px; font-weight: 800; letter-spacing: -.08em; background: linear-gradient(145deg, #193128, #10211d); }
+    .brand-name { font-size: 14px; font-weight: 700; letter-spacing: .025em; }
+    .brand-sub { color: #748186; font-size: 10px; letter-spacing: .17em; text-transform: uppercase; margin-top: 3px; }
+    .nav-label { padding: 0 11px; margin: 0 0 9px; color: #66747a; font-size: 10px; font-weight: 700; letter-spacing: .15em; text-transform: uppercase; }
+    .nav { display: grid; gap: 5px; }
+    .nav button { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 11px; padding: 11px 12px; color: #8d9a9e; background: transparent; text-align: left; font-size: 13px; transition: .2s ease; }
+    .nav button:hover, .nav button.active { color: var(--text); background: #151f24; }
+    .nav button.active { box-shadow: inset 2px 0 var(--mint); }
+    .nav svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+    .sidebar-spacer { flex: 1; }
+    .server-card { padding: 14px; margin: 14px 4px 17px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(150deg, #121b1e, #101519); }
+    .server-top { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 650; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #80dbac; box-shadow: 0 0 12px #80dbac66; }
+    .server-copy { color: #839095; font-size: 11px; line-height: 1.55; margin: 9px 0 0 15px; }
+    .profile { display: flex; align-items: center; gap: 10px; padding: 13px 9px 0; border-top: 1px solid var(--line); }
+    .avatar { display: grid; flex: 0 0 auto; place-items: center; width: 31px; height: 31px; border-radius: 50%; color: #f2d4aa; background: #564333; font-size: 11px; font-weight: 700; }
+    .profile-name { font-size: 12px; font-weight: 650; }
+    .profile { border: 0; border-top: 1px solid var(--line); background: transparent; text-align: left; }
+    .profile-name, .profile-email { display: block; }
+    .profile-email { color: var(--muted); font-size: 11px; margin-top: 3px; }
+    #accountAvatar { width: 25px; height: 25px; font-size: 10px; }
+    main { min-width: 0; padding: 0 42px 56px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; min-height: 77px; border-bottom: 1px solid var(--line); }
+    .crumb { color: #849195; font-size: 12px; }
+    .top-actions { display: flex; align-items: center; gap: 11px; }
+    .quiet-btn, .icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; color: #c2ccca; background: #0e1418; font-size: 11px; }
+    .quiet-btn:hover, .icon-btn:hover { background: #182228; }
+    .icon-btn { width: 37px; height: 37px; padding: 0; }
+    .icon-btn svg, .quiet-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+    .view { display: none; max-width: 1260px; margin: 0 auto; }
+    .view.active { display: block; }
+    .home-intro { display: flex; justify-content: space-between; align-items: end; padding: 33px 0 23px; }
+    .eyebrow { color: var(--mint); font-size: 10px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; }
+    h1, h2, p { margin-top: 0; }
+    h1 { margin: 10px 0 0; font-size: clamp(26px, 3vw, 38px); font-weight: 570; letter-spacing: -.045em; line-height: 1.15; }
+    .intro-note { max-width: 360px; margin: 0 0 3px; color: #879398; font-size: 12px; line-height: 1.65; }
+    .hero { position: relative; overflow: hidden; display: flex; align-items: center; min-height: 345px; border: 1px solid rgba(226, 237, 236, .1); border-radius: 21px; background: #101b21; isolation: isolate; }
+    .hero::before { content: ""; position: absolute; z-index: -2; inset: 0; background: url("assets/hero-cinematic.png") center 44% / cover no-repeat; }
+    .hero::after { content: ""; position: absolute; z-index: -1; inset: 0; background: linear-gradient(90deg, rgba(6, 12, 16, .96) 0%, rgba(7, 13, 17, .82) 32%, rgba(7, 13, 17, .25) 66%, rgba(7, 13, 17, .05) 100%), linear-gradient(0deg, rgba(5, 10, 13, .5), transparent 45%); }
+    .hero-content { width: min(520px, 64%); padding: 42px 46px; }
+    .hero-kicker { display: flex; align-items: center; gap: 9px; color: #d3c2a7; font-size: 10px; font-weight: 650; letter-spacing: .17em; text-transform: uppercase; }
+    .hero-kicker::before { content: ""; width: 19px; height: 1px; background: var(--amber); }
+    .hero h2 { max-width: 460px; margin: 17px 0 12px; font-family: "Instrument Serif", Georgia, serif; font-size: clamp(40px, 5.2vw, 64px); font-weight: 400; letter-spacing: -.04em; line-height: .99; }
+    .hero p { max-width: 340px; color: #bdc6c4; font-size: 13px; line-height: 1.7; margin-bottom: 24px; }
+    .hero-buttons { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .primary-btn { display: inline-flex; justify-content: center; align-items: center; gap: 9px; border: 0; border-radius: 10px; padding: 12px 16px; color: var(--mint-ink); background: var(--mint); font-size: 12px; font-weight: 750; transition: transform .18s ease, background .18s ease; }
+    .primary-btn:hover { transform: translateY(-1px); background: #d0f5df; }
+    .primary-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; }
+    .glass-btn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid rgba(236,244,241,.24); border-radius: 10px; padding: 11px 15px; color: #eff4f1; background: rgba(14,21,25,.42); backdrop-filter: blur(8px); font-size: 12px; }
+    .glass-btn:hover { background: rgba(33,45,49,.65); }
+    .room-count { position: absolute; right: 22px; bottom: 20px; color: #d7dfdc; font-size: 10px; letter-spacing: .06em; }
+    .room-count strong { color: var(--mint); font-weight: 650; }
+    .home-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(270px, .8fr); gap: 17px; margin-top: 18px; }
+    .panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 19px 20px 15px; }
+    .panel-title { margin: 0; font-size: 13px; font-weight: 650; letter-spacing: -.01em; }
+    .panel-sub { color: #758388; font-size: 10px; margin-top: 5px; }
+    .text-btn { border: 0; padding: 4px; color: var(--mint); background: transparent; font-size: 10px; }
+    .room-filters { display: flex; gap: 6px; padding: 0 19px 12px; }
+    .room-filters button { min-height: 36px; border: 1px solid transparent; border-radius: 999px; padding: 6px 10px; color: var(--muted); background: transparent; font-size: 12px; }
+    .room-filters button.active { border-color: rgba(182,241,208,.15); color: var(--mint); background: rgba(182,241,208,.06); }
+    .room-kind { flex: 0 0 auto; border: 1px solid rgba(214,231,226,.12); border-radius: 999px; padding: 5px 8px; color: var(--soft); font-size: 11px; }
+    .room-row { display: flex; align-items: center; gap: 13px; width: calc(100% - 22px); margin: 0 11px 11px; padding: 11px; border: 1px solid rgba(221,238,234,.06); border-radius: 13px; background: #131c21; text-align: left; }
+    .room-row:hover { border-color: #385248; }
+    .room-empty { padding: 28px; }
+    .room-empty h2 { font-size: 20px; margin-bottom: 8px; }
+    .room-empty p, .list-empty { color: var(--soft); font-size: 13px; line-height: 1.6; }
+    .list-empty { padding: 0 20px 16px; }
+    .room-thumb { position: relative; flex: 0 0 auto; width: 66px; height: 48px; overflow: hidden; border-radius: 9px; background: url("assets/hero-cinematic.png") center / cover; }
+    .room-thumb::after { content: ""; position: absolute; inset: 0; background: linear-gradient(135deg, #0a141766, transparent); }
+    .room-meta { min-width: 0; flex: 1; }
+    .room-name { display: block; overflow-wrap: anywhere; font-size: 14px; font-weight: 650; }
+    .room-desc { display: block; overflow: hidden; margin-top: 5px; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+    .room-status { display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; color: #9fdbb7; font-size: 9px; }
+    .room-status .dot { width: 5px; height: 5px; }
+    .join-panel { padding-bottom: 16px; }
+    .join-form { display: flex; gap: 8px; padding: 2px 17px 0; }
+    .join-form input { min-width: 0; flex: 1; border: 1px solid rgba(225,238,236,.11); border-radius: 10px; outline: none; padding: 12px 12px; color: var(--text); background: #0c1216; font-size: 11px; letter-spacing: .08em; }
+    .join-form input:focus { border-color: rgba(182,241,208,.55); box-shadow: 0 0 0 3px rgba(182,241,208,.07); }
+    .join-form input::placeholder { color: #647177; letter-spacing: 0; }
+    .join-form .primary-btn { padding: 0 13px; }
+    .join-hint { display: flex; align-items: center; gap: 7px; padding: 12px 19px 0; color: #778489; font-size: 10px; }
+    .join-hint svg { width: 13px; height: 13px; stroke: #93b9a3; fill: none; stroke-width: 1.7; }
+
+    /* Room view */
+    .room-header { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 26px 0 18px; }
+    .back-link { display: inline-flex; align-items: center; gap: 7px; border: 0; padding: 0; color: #8e9b9e; background: transparent; font-size: 11px; }
+    .back-link:hover { color: var(--text); }
+    .back-link svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+    .room-heading { margin-top: 13px; }
+    .room-heading h1 { margin: 0; font-size: 24px; letter-spacing: -.035em; }
+    .room-heading p { color: #829094; margin: 7px 0 0; font-size: 11px; }
+    .room-head-actions { display: flex; gap: 8px; }
+    .watch-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 16px; align-items: start; }
+    .player-card { overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: #0d1317; }
+    .player { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; min-height: 270px; overflow: hidden; background: #070c10; }
+    .player-art { position: absolute; inset: 0; background: url("assets/hero-cinematic.png") center 40% / cover; filter: saturate(.76); }
+    .player-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(4,8,10,.75), transparent 30%, rgba(4,8,10,.12)); }
+    .play-big { position: relative; z-index: 1; display: grid; place-items: center; width: 58px; height: 58px; border: 1px solid rgba(255,255,255,.4); border-radius: 50%; color: white; background: rgba(8,14,17,.35); backdrop-filter: blur(6px); transition: .2s ease; }
+    .play-big:hover { transform: scale(1.06); background: rgba(182,241,208,.86); color: #0d2118; }
+    .play-big svg { width: 21px; height: 21px; fill: currentColor; stroke: none; margin-left: 3px; }
+    .video-caption { position: absolute; z-index: 1; left: 20px; bottom: 47px; }
+    .video-caption small { color: #d4bd9c; font-size: 9px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+    .video-caption strong { display: block; margin-top: 5px; font-family: "Instrument Serif", Georgia, serif; font-size: 25px; font-weight: 400; }
+    .controls { position: absolute; z-index: 2; inset: auto 0 0; padding: 0 17px 13px; background: linear-gradient(0deg, rgba(3,7,9,.9), transparent); }
+    .seek { width: 100%; height: 3px; margin: 0 0 11px; appearance: none; border-radius: 9px; background: linear-gradient(90deg, var(--mint) 0 39%, rgba(255,255,255,.42) 39% 100%); accent-color: var(--mint); }
+    .control-row { display: flex; align-items: center; gap: 13px; }
+    .control-row button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; padding: 0; color: #e5ecea; background: transparent; }
+    .control-row button svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+    .control-row .play-small svg { fill: currentColor; stroke: none; }
+    .timecode { color: #cbd4d1; font-size: 10px; font-variant-numeric: tabular-nums; }
+    .control-spacer { flex: 1; }
+    .sync-pill { display: inline-flex; align-items: center; gap: 7px; border: 1px solid rgba(155,229,183,.17); border-radius: 999px; padding: 7px 10px; color: #b5e8c8; background: rgba(17,43,31,.66); font-size: 9px; }
+    .sync-pill .dot { width: 5px; height: 5px; }
+    .media-info { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 17px; }
+    .media-title { font-size: 12px; font-weight: 650; }
+    .media-sub { margin-top: 5px; color: #77858a; font-size: 10px; }
+    .quality { color: #9ca9aa; font-size: 9px; }
+    .side-panel { overflow: hidden; }
+    .tabs { display: flex; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+    .tabs button { position: relative; border: 0; padding: 16px 1px 13px; color: #78868a; background: transparent; font-size: 10px; }
+    .tabs button.active { color: var(--text); }
+    .tabs button.active::after { content: ""; position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; background: var(--mint); }
+    .sync-summary { display: flex; align-items: center; justify-content: space-between; padding: 15px 15px 12px; }
+    .sync-summary strong { display: block; font-size: 11px; }
+    .sync-summary span { display: block; color: #7e8b8f; font-size: 9px; margin-top: 4px; }
+    .ready-count { color: var(--mint) !important; font-size: 11px !important; font-weight: 700; }
+    .member-list { display: grid; gap: 1px; padding: 0 8px 10px; }
+    .member { display: flex; align-items: center; gap: 9px; padding: 9px 8px; border-radius: 10px; }
+    .member:hover { background: #151f24; }
+    .member .avatar { width: 27px; height: 27px; font-size: 9px; }
+    .member-copy { min-width: 0; flex: 1; }
+    .member-name { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 600; }
+    .role-tag { color: #758388; font-size: 8px; font-weight: 450; }
+    .member-state { color: #77868a; font-size: 9px; margin-top: 3px; }
+    .member-state.ready { color: #9dd9b6; }
+    .member-state.waiting { color: #e5b778; }
+    .mini-status { width: 6px; height: 6px; border-radius: 50%; background: #627177; }
+    .mini-status.ready { background: #80dbac; }
+    .mini-status.waiting { background: #e7b879; }
+    .room-tools { margin: 0 10px 10px; padding: 13px; border-top: 1px solid var(--line); }
+    .tool-label { color: #7e8b8f; font-size: 9px; margin-bottom: 10px; }
+    .tool-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .tool-buttons button { border: 1px solid var(--line); border-radius: 9px; padding: 9px 7px; color: #c4cfcc; background: #121a1f; font-size: 9px; }
+    .tool-buttons button:hover { border-color: #385248; color: var(--mint); }
+    .activity { margin-top: 16px; padding: 16px; }
+    .activity-head { display: flex; align-items: center; justify-content: space-between; }
+    .activity-head strong { font-size: 11px; }
+    .activity-head span { color: #748287; font-size: 9px; }
+    .activity-item { display: flex; align-items: center; gap: 10px; padding-top: 13px; color: #98a4a5; font-size: 10px; }
+    .activity-icon { display: grid; flex: 0 0 auto; place-items: center; width: 23px; height: 23px; border-radius: 8px; color: #a8d9b9; background: #182a22; }
+    .activity-icon svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+    .activity-item b { color: #d9e1de; font-weight: 550; }
+    .toast { position: fixed; right: 22px; bottom: 20px; z-index: 10; transform: translateY(18px); opacity: 0; pointer-events: none; border: 1px solid rgba(182,241,208,.2); border-radius: 12px; padding: 12px 15px; color: #dff3e7; background: #16251f; box-shadow: 0 12px 35px #0008; font-size: 11px; transition: .25s ease; }
+    .toast.show { transform: translateY(0); opacity: 1; }
+    [hidden] { display: none !important; }
+    .auth-modal { width: min(430px, calc(100% - 32px)); max-height: calc(100% - 32px); border: 1px solid rgba(225,239,234,.13); border-radius: 20px; padding: 27px; color: var(--text); background: linear-gradient(145deg, #121b20, #0d1317); box-shadow: 0 30px 100px #000a; }
+    .auth-modal::backdrop { background: rgba(3,7,9,.76); backdrop-filter: blur(6px); }
+    .modal-close { position: absolute; top: 14px; right: 14px; }
+    .auth-brand { display: flex; align-items: center; gap: 9px; color: #dce8e3; font-size: 11px; font-weight: 700; }
+    .auth-brand .brand-mark { width: 29px; height: 29px; font-size: 10px; }
+    .auth-modal h2 { margin: 24px 0 7px; font-family: "Instrument Serif", Georgia, serif; font-size: 34px; font-weight: 400; letter-spacing: -.025em; }
+    .auth-lead { margin: 0 0 18px; color: var(--soft); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+    .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 17px; border: 1px solid var(--line); border-radius: 11px; background: #0a1014; }
+    .auth-tabs button { min-height: 40px; border: 0; border-radius: 8px; padding: 9px; color: var(--soft); background: transparent; font-size: 13px; }
+    .auth-tabs button.active { color: var(--text); background: #1b282d; }
+    .auth-field { display: block; margin-top: 12px; color: var(--soft); font-size: 13px; }
+    .auth-field input { display: block; width: 100%; height: 44px; margin-top: 7px; border: 1px solid rgba(225,238,236,.18); border-radius: 10px; outline: none; padding: 0 12px; color: var(--text); background: #0a1014; font-size: 16px; }
+    .auth-field input:focus { border-color: rgba(182,241,208,.55); box-shadow: 0 0 0 3px rgba(182,241,208,.07); }
+    .auth-submit { width: 100%; min-height: 44px; margin-top: 18px; font-size: 13px; }
+    .dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    .dialog-actions:empty { display: none; }
+    .dialog-actions .quiet-btn { min-height: 40px; font-size: 12px; }
+    .notice { margin: 12px 0 0; color: var(--amber); font-size: 13px; line-height: 1.5; }
+    @media (max-width: 980px) {
+      .app-shell { grid-template-columns: 72px minmax(0, 1fr); }
+      .sidebar { align-items: center; padding: 20px 9px; }
+      .brand { padding: 0 0 28px; }
+      .brand > div:last-child, .nav-label, .nav button span, .server-card, .profile > div:last-child { display: none; }
+      .nav button { justify-content: center; width: 45px; height: 45px; padding: 0; }
+      .profile { width: 48px; justify-content: center; padding: 15px 0 0; }
+      main { padding: 0 25px 40px; }
+      .watch-grid { grid-template-columns: minmax(0, 1fr) 260px; }
+    }
+    @media (max-width: 720px) {
+      .app-shell { display: block; padding-bottom: 62px; }
+      .sidebar { position: fixed; z-index: 5; right: 0; bottom: 0; left: 0; display: flex; flex-direction: row; justify-content: center; align-items: center; height: 58px; padding: 0 18px; border-top: 1px solid var(--line); border-right: 0; background: rgba(9,14,18,.96); backdrop-filter: blur(12px); }
+      .brand, .sidebar-spacer, .profile { display: none; }
+      .nav { display: flex; justify-content: center; gap: 14px; width: 100%; }
+      .nav button { width: 46px; height: 43px; }
+      main { padding: 0 16px 25px; }
+      .topbar { min-height: 62px; }
+      .home-intro { display: block; padding: 25px 0 18px; }
+      h1 { font-size: 29px; }
+      .intro-note { margin-top: 10px; font-size: 11px; }
+      .hero { min-height: 380px; align-items: end; }
+      .hero::before { background-position: 59% center; }
+      .hero::after { background: linear-gradient(0deg, rgba(5,10,13,.97), rgba(5,10,13,.72) 48%, rgba(5,10,13,.05) 100%); }
+      .hero-content { width: 100%; padding: 27px 23px 33px; }
+      .hero h2 { max-width: 350px; font-size: 48px; }
+      .hero p { font-size: 12px; }
+      .room-count { top: 17px; right: 17px; bottom: auto; }
+      .home-grid { grid-template-columns: 1fr; }
+      .room-header { align-items: start; padding-top: 20px; }
+      .room-head-actions .quiet-btn { width: 38px; height: 38px; padding: 0; font-size: 0; }
+      .room-head-actions .quiet-btn svg { width: 16px; height: 16px; }
+      .room-heading h1 { font-size: 21px; }
+      .watch-grid { grid-template-columns: 1fr; }
+      .player { min-height: 205px; }
+      .side-panel { order: 2; }
+      .activity { margin-top: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">XS</div>
+        <div><div class="brand-name">XS-SyncReel</div><div class="brand-sub">Watch in sync</div></div>
+      </div>
+      <div class="nav-label">Workspace</div>
+      <nav class="nav" aria-label="主导航">
+        <button class="active" data-view="home" aria-label="首页"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg><span>首页</span></button>
+        <button data-view="room" aria-label="观影室"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3zM8 22h8M12 18v4"/></svg><span>观影室</span></button>
+      </nav>
+      <div class="sidebar-spacer"></div>
+      <div class="server-card"><div class="server-top"><i class="dot"></i>服务运行正常</div><p class="server-copy">房间控制已连接<br>媒体由观众设备直接加载</p></div>
+      <button class="profile" id="profileButton"><span class="avatar" id="profileAvatar">林</span><span><span class="profile-name">林先生</span><span class="profile-email">lin@example.com</span></span></button>
+    </aside>
+    <main>
+      <header class="topbar">
+        <div class="crumb" id="crumb">私人观影空间 <span style="color:#49575b">/</span> 首页</div>
+        <div class="top-actions">
+          <button class="quiet-btn" id="accountButton"><span class="avatar" id="accountAvatar" aria-hidden="true">林</span><span id="accountName">林先生</span></button>
+
+        </div>
+      </header>
+
+      <section class="view active" id="homeView">
+        <div class="home-intro">
+          <div><div class="eyebrow">Your private screening room</div><h1>今晚，和朋友一起看。</h1></div>
+          <p class="intro-note">一人开场，所有人跟上同一段进度。邀请朋友加入，播放时各自的设备会持续对齐。</p>
+        </div>
+        <section class="hero" aria-label="创建观影室">
+          <div class="hero-content">
+            <div class="hero-kicker">A little closer, frame by frame</div>
+            <h2>把距离，<br>留在片外。</h2>
+            <p>建一个只属于你们的观影室。选好片源，发出邀请，剩下的交给同步播放。</p>
+            <div class="hero-buttons">
+              <button class="primary-btn" id="createRoom"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>创建观影室</button>
+              <button class="glass-btn" id="scrollJoin">使用邀请口令加入 <span aria-hidden="true">↗</span></button>
+            </div>
+          </div>
+          <div class="room-count"><strong>私人房间</strong> · 仅邀请可见</div>
+        </section>
+        <div class="home-grid">
+          <section class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title" id="roomListHeading">我的观影室</h2>
+              <span class="panel-sub" id="roomListCount"></span>
+            </div>
+            <div class="room-filters" role="group" aria-label="筛选房间">
+              <button type="button" class="active" data-filter="all" aria-pressed="true">全部</button>
+              <button type="button" data-filter="owned" aria-pressed="false">我主持的</button>
+              <button type="button" data-filter="joined" aria-pressed="false">我加入的</button>
+            </div>
+            <div id="roomList"></div>
+          </section>
+          <section class="panel join-panel" id="joinPanel">
+            <div class="panel-head"><div><h2 class="panel-title">加入朋友的房间</h2><div class="panel-sub">成员邀请需登录，游客邀请可临时加入</div></div></div>
+            <form class="join-form" id="joinForm"><input id="inviteCode" autocomplete="off" maxlength="24" placeholder="演示口令 NIGHT-27" aria-label="邀请口令"><button class="primary-btn" type="submit">加入 <span aria-hidden="true">→</span></button></form>
+            <div class="join-hint"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></svg>游客演示口令 GUEST-27</div>
+          </section>
+        </div>
+      </section>
+
+      <section class="view" id="roomView">
+        <div class="room-header">
+          <div><button class="back-link" data-view="home"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6M9 12h12"/></svg>返回我的观影室</button><div class="room-heading"><h1 id="currentRoomTitle"></h1><p id="currentRoomDetails"></p></div></div>
+          <div class="room-head-actions"><button class="quiet-btn" id="copyInvite"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>复制邀请</button><button class="icon-btn" id="roomSettings" aria-label="房间设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.5.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.5-.9l-1.7.6-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.8l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.5-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.5.9l1.7-.6 1.4 2.4-1.4 1.1a7 7 0 0 1 0 1.7z" transform="translate(-1 -1)"/></svg></button></div>
+        </div>
+        <section class="panel room-empty" id="roomEmpty" hidden>
+          <h2>等待片源</h2>
+          <p>房间已创建。房主可以添加片源，也可以先邀请朋友。</p>
+          <button type="button" class="primary-btn" id="emptySource">添加片源</button>
+        </section>
+        <div class="watch-grid" id="watchGrid">
+          <div>
+            <section class="player-card">
+              <div class="player">
+                <div class="player-art"></div>
+                <button class="play-big" id="bigPlay" aria-label="播放"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg></button>
+                <div class="video-caption"><small>Now screening · 2026</small><strong>月下回声</strong></div>
+                <div class="controls"><input class="seek" type="range" min="0" max="100" value="39" aria-label="播放进度"><div class="control-row"><button class="play-small" id="smallPlay" aria-label="播放"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg></button><span class="timecode">00:38:42 / 01:42:08</span><span class="control-spacer"></span><span class="sync-pill"><i class="dot"></i>同步状态演示</span><button aria-label="音量"><svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18 6a9 9 0 0 1 0 12"/></svg></button><button aria-label="全屏"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button></div></div>
+              </div>
+              <div class="media-info"><div><div class="media-title">月下回声 <span style="color:#6f7d81;font-weight:450">· 第 1 部</span></div><div class="media-sub">房主选择的片源　·　1080p</div></div><span class="quality">本机状态正常</span></div>
+            </section>
+            <section class="panel activity"><div class="activity-head"><strong>房间动态</strong><span>实时更新</span></div><div class="activity-item"><span class="activity-icon"><svg viewBox="0 0 24 24"><path d="M20 7 10 17l-5-5"/></svg></span><span><b>小雨</b> 已准备好，正在跟随房间进度</span></div><div class="activity-item"><span class="activity-icon"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><span><b>阿杰</b> 加入了观影室</span></div></section>
+          </div>
+          <aside>
+            <section class="panel side-panel">
+              <div class="tabs"><button class="active" data-tab="members">成员 <span style="color:#718084">4</span></button><button data-tab="chat">聊天</button></div>
+              <div id="membersPane"><div class="sync-summary"><div><strong>同步状态</strong><span>3 人已同步，1 人正在加载</span></div><span class="ready-count">3 / 4</span></div>
+                <div class="member-list">
+                  <div class="member"><span class="avatar" style="background:#59483c;color:#f3c994">林</span><span class="member-copy"><span class="member-name">林先生 <span class="role-tag">房主</span></span><span class="member-state ready">播放中 · 已同步</span></span><i class="mini-status ready"></i></div>
+                  <div class="member"><span class="avatar" style="background:#354b58;color:#b9dced">雨</span><span class="member-copy"><span class="member-name">小雨 <span class="role-tag">管理员</span></span><span class="member-state ready">播放中 · 已同步</span></span><i class="mini-status ready"></i></div>
+                  <div class="member"><span class="avatar" style="background:#554658;color:#e1c2e6">杰</span><span class="member-copy"><span class="member-name">阿杰 <span class="role-tag">成员</span></span><span class="member-state ready">播放中 · 已同步</span></span><i class="mini-status ready"></i></div>
+                  <div class="member"><span class="avatar" style="background:#47513a;color:#d0dfa5">M</span><span class="member-copy"><span class="member-name">Mina <span class="role-tag">游客</span></span><span class="member-state waiting">正在加载片源</span></span><i class="mini-status waiting"></i></div>
+                </div>
+                <div class="room-tools"><div class="tool-label">房间操作</div><div class="tool-buttons"><button id="readyBtn">✓　准备并测试</button><button id="sourceBtn">▤　选择片源</button></div></div>
+              </div>
+              <div id="chatPane" hidden><div class="sync-summary"><div><strong>房间聊天</strong><span>消息仅在当前房间可见</span></div></div><div class="member-list"><div class="activity-item"><span class="avatar" style="background:#354b58;color:#b9dced">雨</span><span><b>小雨</b>　这部的配乐太好了</span></div><div class="activity-item"><span class="avatar" style="background:#554658;color:#e1c2e6">杰</span><span><b>阿杰</b>　刚好看到这段了</span></div><form class="join-form" style="padding:13px 0 4px" id="chatForm"><input placeholder="发送一条消息…" aria-label="聊天消息"><button class="primary-btn" type="submit">发送</button></form></div></div>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog class="auth-modal" id="demoDialog" aria-labelledby="dialogTitle">
+    <form method="dialog"><button class="icon-btn modal-close" type="submit" aria-label="关闭">×</button></form>
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">XS</span> XS-SyncReel</div>
+    <h2 id="dialogTitle"></h2>
+    <p class="auth-lead" id="dialogDescription"></p>
+    <div class="auth-tabs" id="authTabs" role="group" aria-label="账号操作" hidden>
+      <button type="button" data-auth="login">邮箱登录</button>
+      <button type="button" data-auth="register">邮箱注册</button>
+    </div>
+    <form id="dialogForm">
+      <div id="dialogFields"></div>
+      <p class="notice" id="dialogNotice" role="status" hidden></p>
+      <button class="primary-btn auth-submit" id="dialogSubmit" type="submit"></button>
+    </form>
+    <div class="dialog-actions" id="dialogActions"></div>
+  </dialog>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="assets/design-preview.js"></script>
+</body>
+</html>
