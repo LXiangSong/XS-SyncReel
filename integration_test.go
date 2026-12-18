@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,8 +96,50 @@ func TestRoomAuthorizationAndLateJoin(t *testing.T) {
 	request(member, "PATCH", path, map[string]string{"scene": "camp"}, 403, nil)
 	request(host, "PATCH", path, map[string]string{"scene": "invalid"}, 400, nil)
 	request(host, "PATCH", path, map[string]string{"scene": "camp"}, 200, nil)
-	var proposal source
-	request(guest, "POST", path+"/source-proposals", source{Title: "合看片源", Kind: "local", SHA256: strings.Repeat("a", 64), Bytes: 342, Duration: 600000}, 201, &proposal)
+	// A staging upload must not be visible to other viewers until the room
+	// accepts the completed file. The bytes carry an MP4 ftyp header and padding.
+	video := append([]byte("\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp42"), make([]byte, 1024)...)
+	proposalID := randomID()
+	uploadPath, mediaPath := path+"/uploads/"+proposalID, path+"/media/"+proposalID
+	meta := map[string]any{"title": "合看片源", "bytes": len(video), "duration": 600000}
+	request(guest, "PUT", uploadPath, meta, 201, nil)
+	request(member, "PUT", uploadPath, meta, 409, nil)
+	request(host, "GET", mediaPath, nil, 404, nil)
+
+	chunk := func(offset, from, to int, wantOffset int64) uploadProgress {
+		t.Helper()
+		req, e := http.NewRequest("PATCH", server.URL+"/api/v1"+uploadPath, bytes.NewReader(video[from:to]))
+		if e != nil {
+			t.Fatal(e)
+		}
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Upload-Offset", strconv.Itoa(offset))
+		res, e := guest.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer res.Body.Close()
+		var progress uploadProgress
+		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&progress) != nil || progress.Offset != wantOffset {
+			t.Fatalf("upload chunk status=%d offset=%d, want offset=%d", res.StatusCode, progress.Offset, wantOffset)
+		}
+		return progress
+	}
+	chunk(0, 0, 512, 512)
+	chunk(0, 0, 512, 512)
+	var resumed uploadProgress
+	request(guest, "PUT", uploadPath, meta, 200, &resumed)
+	if resumed.Offset != 512 || resumed.Media != nil {
+		t.Fatalf("upload resumed at %+v", resumed)
+	}
+	last := chunk(512, 512, len(video), int64(len(video)))
+	if last.Media == nil || !last.Media.Uploaded || last.Media.Status != "pending" {
+		t.Fatalf("upload was not made a pending proposal: %+v", last)
+	}
+	proposal := *last.Media
+	chunk(512, 512, len(video), int64(len(video)))
+	request(member, "GET", mediaPath, nil, 404, nil)
+	request(host, "GET", mediaPath, nil, 200, nil)
 	review := path + "/source-proposals/" + proposal.ID
 	var sources []source
 	request(member, "GET", path+"/source-proposals", nil, 200, &sources)
@@ -102,14 +148,31 @@ func TestRoomAuthorizationAndLateJoin(t *testing.T) {
 	}
 	request(member, "PATCH", review, map[string]string{"action": "accept"}, 403, nil)
 	request(host, "PATCH", review, map[string]string{"action": "accept"}, 200, nil)
+	request(member, "GET", mediaPath, nil, 404, nil)
 	var snapshot roomState
 	request(member, "GET", path, nil, 200, &snapshot)
 	if snapshot.Media != nil {
 		t.Fatal("accept switched media")
 	}
 	request(host, "PATCH", review, map[string]string{"action": "select"}, 200, nil)
+	request(newClient(), "GET", mediaPath, nil, 403, nil)
+	req, err := http.NewRequest("GET", server.URL+"/api/v1"+mediaPath+"?guest=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Range", "bytes=16-31")
+	res, err := guest.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || res.StatusCode != 206 || !bytes.Equal(partial, video[16:32]) ||
+		res.Header.Get("Content-Type") != "video/mp4" || res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected video range: %d %s %x", res.StatusCode, res.Header.Get("Content-Range"), partial)
+	}
 	request(member, "GET", path, nil, 200, &snapshot)
-	if snapshot.Media == nil || snapshot.Media.ID != proposal.ID {
+	if snapshot.Media == nil || snapshot.Media.ID != proposal.ID || snapshot.Playback.Rate != 1 {
 		t.Fatal("selected media missing")
 	}
 	validURL, _ := http.NewRequest("GET", server.URL, nil)
@@ -145,14 +208,51 @@ func TestRoomAuthorizationAndLateJoin(t *testing.T) {
 	}
 	ownerSocket := connect(host, false)
 	baseline := receiveState(ownerSocket, func(r roomState) bool { return r.Leader })
+	rejectRate := func(ws *websocket.Conn, revision int64, rate float64) {
+		t.Helper()
+		input := socketRequest{Type: "control", Command: "rate", CommandID: randomID(), MediaID: proposal.ID, Revision: revision, Rate: rate}
+		if err := ws.WriteJSON(input); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			var reply socketRequest
+			if err := ws.ReadJSON(&reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.CommandID == input.CommandID {
+				if reply.Type != "error" {
+					t.Fatalf("invalid speed request accepted: %+v", input)
+				}
+				return
+			}
+		}
+	}
+	rejectRate(ownerSocket, baseline.Playback.Revision, 3)
+	rejectRate(connect(host, false), baseline.Playback.Revision, 2)
+	memberSocket := connect(member, false)
+	rejectRate(memberSocket, baseline.Playback.Revision, 2)
 	if e := ownerSocket.WriteJSON(socketRequest{Type: "presence", State: "ready", MediaID: proposal.ID}); e != nil {
 		t.Fatal(e)
 	}
-	receiveState(ownerSocket, func(r roomState) bool { return len(r.Members) == 1 && r.Members[0].State == "ready" })
+	receiveState(ownerSocket, func(r roomState) bool {
+		for _, m := range r.Members {
+			if m.Role == "owner" && m.State == "ready" {
+				return true
+			}
+		}
+		return false
+	})
 	if e := ownerSocket.WriteJSON(socketRequest{Type: "control", Command: "seek", CommandID: "seek-test", MediaID: proposal.ID, Revision: baseline.Playback.Revision, Position: 240000}); e != nil {
 		t.Fatal(e)
 	}
-	receiveState(ownerSocket, func(r roomState) bool { return r.Pending != nil })
+	seeking := receiveState(ownerSocket, func(r roomState) bool { return r.Pending != nil })
+	if e := ownerSocket.WriteJSON(socketRequest{Type: "control", Command: "rate", CommandID: "speed-after-seek", MediaID: proposal.ID, Revision: seeking.Pending.Revision, Rate: 1.5}); e != nil {
+		t.Fatal(e)
+	}
+	speed := receiveState(ownerSocket, func(r roomState) bool { return r.Pending != nil && r.Pending.Rate == 1.5 })
+	if speed.Pending.Position != 240000 || speed.Pending.Effective != seeking.Pending.Effective || speed.Pending.Playing {
+		t.Fatalf("speed changed pending seek: %+v", speed.Pending)
+	}
 	time.Sleep(700 * time.Millisecond)
 	s.tickRooms()
 	checkpoint := receiveState(ownerSocket, func(r roomState) bool { return r.Playback.Position == 240000 && r.Pending == nil })
@@ -165,9 +265,10 @@ func TestRoomAuthorizationAndLateJoin(t *testing.T) {
 	playing := receiveState(ownerSocket, func(r roomState) bool { return r.Pending == nil && r.Playback.Playing })
 	late := connect(guest, true)
 	lateState := receiveState(late, func(r roomState) bool { return r.Playback.Playing })
-	if lateState.Scene != "camp" || lateState.Playback.position(lateState.Clock, proposal.Duration) <= 240000 || len(lateState.Members) != 0 || lateState.Identity.Role != "guest" {
+	if lateState.Scene != "camp" || lateState.Playback.Rate != 1.5 || lateState.Playback.position(lateState.Clock, proposal.Duration) <= 240000 || len(lateState.Members) != 0 || lateState.Identity.Role != "guest" {
 		t.Fatalf("late guest state invalid: %+v", lateState)
 	}
+	rejectRate(late, lateState.Playback.Revision, 2)
 	if e := ownerSocket.WriteJSON(socketRequest{Type: "control", Command: "pause", CommandID: "pause-at-zero-test", MediaID: proposal.ID, Revision: playing.Playback.Revision}); e != nil {
 		t.Fatal(e)
 	}
@@ -191,7 +292,7 @@ func TestRoomAuthorizationAndLateJoin(t *testing.T) {
 	time.Sleep(700 * time.Millisecond)
 	s.tickRooms()
 	restarted := receiveState(ownerSocket, func(r roomState) bool { return r.Pending == nil && r.Playback.Playing })
-	if restarted.Playback.position(s.now(), proposal.Duration) <= 0 {
+	if restarted.Playback.position(s.now(), proposal.Duration) <= 0 || restarted.Playback.Rate != 1.5 {
 		t.Fatal("playback did not advance after restarting from zero")
 	}
 	request(host, "PATCH", path+"/members/"+memberUser.ID, map[string]string{"action": "promote"}, 200, nil)
@@ -199,7 +300,80 @@ func TestRoomAuthorizationAndLateJoin(t *testing.T) {
 	if snapshot.Identity.Role != "admin" {
 		t.Fatal("promotion lost")
 	}
+	if e := memberSocket.WriteJSON(socketRequest{Type: "control", Command: "rate", CommandID: "admin-speed", MediaID: proposal.ID, Revision: restarted.Playback.Revision, Rate: .75}); e != nil {
+		t.Fatal(e)
+	}
+	change := receiveState(ownerSocket, func(r roomState) bool { return r.Pending != nil && r.Pending.Rate == .75 })
+	at := change.Pending.Effective
+	if change.Pending.Position != (at-restarted.Playback.Effective)*3/2 || change.Pending.position(at+2000, proposal.Duration) != change.Pending.Position+1500 {
+		t.Fatalf("speed change shifted timeline: %+v", change.Pending)
+	}
+	time.Sleep(700 * time.Millisecond)
+	s.tickRooms()
+	var rate float64
+	if err := s.db.QueryRow("SELECT rate FROM playback WHERE room_id=?", first.ID).Scan(&rate); err != nil || rate != .75 {
+		t.Fatalf("speed checkpoint: %v, %v", rate, err)
+	}
 	request(member, "DELETE", "/rooms/"+second.ID, nil, 403, nil)
+	request(host, "PATCH", review, map[string]string{"action": "withdraw"}, 200, nil)
+	request(guest, "GET", mediaPath, nil, 404, nil)
+	if _, err := os.Stat(s.mediaPath(proposal.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("withdrawn media left on disk: %v", err)
+	}
 	_ = late.Close()
 	_ = ownerSocket.Close()
+
+	t.Run("series approval and append", func(t *testing.T) {
+		batch := seriesImport{RequestID: randomID(), Series: "第一季", SelectIfEmpty: true}
+		for n := 1; n <= 100; n++ {
+			batch.Episodes = append(batch.Episodes, episodeInput{
+				Episode: n, Title: "第" + strconv.Itoa(n) + "集", Duration: 45000,
+				URL: "https://media.example.com/" + strconv.Itoa(n) + ".mp4?key=" + strings.Repeat("x", 160),
+			})
+		}
+		request(guest, "POST", path+"/series", batch, 201, nil)
+		request(guest, "POST", path+"/series", batch, 200, nil)
+		catalog := path + "/source-proposals?catalog=1"
+		request(member, "GET", catalog, nil, 200, &sources)
+		if len(sources) != 0 {
+			t.Fatal("pending episodes visible to administrator")
+		}
+		request(guest, "GET", catalog, nil, 200, &sources)
+		var pending []source
+		for _, item := range sources {
+			if item.Status == "pending" {
+				pending = append(pending, item)
+			}
+		}
+		if len(pending) != 100 {
+			t.Fatal("lost or duplicated episodes on retry")
+		}
+		endpoint := path + "/source-proposals/" + pending[0].ID
+		approve := map[string]any{"action": "accept", "batch": true}
+		request(member, "PATCH", endpoint, approve, 403, nil)
+		request(host, "PATCH", endpoint, approve, 200, nil)
+		request(host, "PATCH", endpoint, map[string]string{"action": "select"}, 200, nil)
+		batch.RequestID = randomID()
+		batch.Episodes = []episodeInput{{Episode: 101, Title: "新集", Duration: 45000, URL: "https://media.example.com/101.mp4"}}
+		request(host, "POST", path+"/series", batch, 201, nil)
+		request(guest, "GET", path, nil, 200, &snapshot)
+		if snapshot.Media == nil || snapshot.Media.ID != pending[0].ID {
+			t.Fatal("append switched the room to a different episode")
+		}
+		// Omitted JSON fields must not inherit values from a previous response.
+		sources = nil
+		request(guest, "GET", catalog, nil, 200, &sources)
+		var count int
+		for _, media := range sources {
+			if media.Series == batch.Series {
+				count++
+				if media.Episode == 101 && (media.URL != "" || media.Author != "") {
+					t.Fatal("catalog exposed another user's URL or identity")
+				}
+			}
+		}
+		if count != 101 {
+			t.Fatalf("catalog truncated at %d episodes", count)
+		}
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -12,25 +13,31 @@ import (
 )
 
 type source struct {
-	ID         string `json:"id"`
-	Title      string `json:"title"`
-	Kind       string `json:"kind"`
-	URL        string `json:"url,omitempty"`
-	SHA256     string `json:"sha256,omitempty"`
-	Bytes      int64  `json:"bytes,omitempty"`
-	Duration   int64  `json:"duration"`
-	Status     string `json:"status"`
-	Author     string `json:"author,omitempty"`
-	AuthorName string `json:"authorName,omitempty"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Kind        string `json:"kind"`
+	URL         string `json:"url,omitempty"`
+	Bytes       int64  `json:"bytes,omitempty"`
+	Duration    int64  `json:"duration"`
+	Status      string `json:"status"`
+	Author      string `json:"author,omitempty"`
+	AuthorName  string `json:"authorName,omitempty"`
+	Uploaded    bool   `json:"uploaded,omitempty"`
+	Series      string `json:"series,omitempty"`
+	Episode     int    `json:"episode,omitempty"`
+	BatchID     string `json:"batchId,omitempty"`
+	contentType string
 }
 
-const sourceFields = "id,title,kind,url,sha256,bytes,duration,status,author,author_name"
+const sourceFields = "id,title,kind,url,bytes,duration,status,author,author_name,content_type,series,episode,batch_id"
 
 type scanner interface{ Scan(...any) error }
 
 func readSource(row scanner) (source, error) {
 	var media source
-	err := row.Scan(&media.ID, &media.Title, &media.Kind, &media.URL, &media.SHA256, &media.Bytes, &media.Duration, &media.Status, &media.Author, &media.AuthorName)
+	err := row.Scan(&media.ID, &media.Title, &media.Kind, &media.URL, &media.Bytes, &media.Duration, &media.Status,
+		&media.Author, &media.AuthorName, &media.contentType, &media.Series, &media.Episode, &media.BatchID)
+	media.Uploaded = media.contentType != ""
 	return media, err
 }
 func (s *app) lookupSource(room, id string) (source, error) {
@@ -63,33 +70,50 @@ func safeMediaLink(raw string) bool {
 	}
 	return true
 }
+func validSourceInfo(w http.ResponseWriter, title string, duration int64) bool {
+	if !validText(title, 120) || duration < 1000 || duration > (24*time.Hour).Milliseconds() {
+		fail(w, 400, "请输入标题并确认片源时长有效")
+		return false
+	}
+	return true
+}
+
+// The caller holds s.mu for the capacity check and subsequent insert.
+func (s *app) canSubmitSource(w http.ResponseWriter, room string, id identity) bool {
+	var total, own int
+	err := s.db.QueryRow(`SELECT count(*),coalesce(sum(author=?),0) FROM (
+		SELECT author FROM media WHERE room_id=? AND status IN ('pending','uploading')
+		GROUP BY author,coalesce(nullif(batch_id,''),id))`, id.ID, room).Scan(&total, &own)
+	if err != nil {
+		internal(w, err)
+		return false
+	}
+	if own >= 2 || total >= 10 {
+		fail(w, 409, "待审核或正在上传的片源已达上限")
+		return false
+	}
+	if !s.limit("source:"+id.ID, 10, time.Hour) {
+		fail(w, 429, "提交过于频繁，请稍后再试")
+		return false
+	}
+	return true
+}
+
 func (s *app) submitMedia(w http.ResponseWriter, r *http.Request) {
 	var media source
 	if !readJSON(w, r, &media) {
 		return
 	}
 	media.Title = strings.TrimSpace(media.Title)
-	if !validText(media.Title, 120) || media.Duration < 1000 || media.Duration > int64((24*time.Hour)/time.Millisecond) {
-		fail(w, 400, "请输入标题并确认片源时长有效")
+	if !validSourceInfo(w, media.Title, media.Duration) {
 		return
 	}
-	if media.Kind == "url" {
-		if !safeMediaLink(media.URL) {
-			fail(w, 400, "只接受公开 HTTPS 视频直链")
-			return
-		}
-		media.SHA256, media.Bytes = "", 0
-	} else if media.Kind == "local" {
-		if len(media.SHA256) != 64 || !validHex(media.SHA256) || media.Bytes <= 0 || media.Bytes > 1<<44 {
-			fail(w, 400, "本地文件缺少有效的 SHA-256 或文件大小")
-			return
-		}
-		media.SHA256 = strings.ToLower(media.SHA256)
-		media.URL = ""
-	} else {
-		fail(w, 400, "未知片源类型")
+	if media.Kind != "url" || !safeMediaLink(media.URL) {
+		fail(w, 400, "请提交公开 HTTPS 视频直链，或使用本地视频上传")
 		return
 	}
+	media.Bytes, media.Uploaded = 0, false
+	media.Series, media.Episode, media.BatchID = "", 0, ""
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	room := r.PathValue("room")
@@ -97,22 +121,11 @@ func (s *app) submitMedia(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.limit("source:"+id.ID, 10, time.Hour) {
-		fail(w, 429, "提交过于频繁，请稍后再试")
-		return
-	}
-	var total, own int
-	err := s.db.QueryRow("SELECT count(*),coalesce(sum(author=?),0) FROM media WHERE room_id=? AND status='pending'", id.ID, room).Scan(&total, &own)
-	if err != nil {
-		internal(w, err)
-		return
-	}
-	if own >= 2 || total >= 10 {
-		fail(w, 409, "待审核片源已达上限")
+	if !s.canSubmitSource(w, room, id) {
 		return
 	}
 	media.ID, media.Author, media.AuthorName, media.Status = randomID(), id.ID, id.Name, "pending"
-	_, err = s.db.Exec("INSERT INTO media (id,room_id,author,author_name,title,kind,url,sha256,bytes,duration,status,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", media.ID, room, id.ID, id.Name, media.Title, media.Kind, media.URL, media.SHA256, media.Bytes, media.Duration, media.Status, time.Now().Unix())
+	_, err := s.db.Exec("INSERT INTO media (id,room_id,author,author_name,title,kind,url,duration,status,created) VALUES (?,?,?,?,?,?,?,?,?,?)", media.ID, room, id.ID, id.Name, media.Title, media.Kind, media.URL, media.Duration, media.Status, time.Now().Unix())
 	if err != nil {
 		internal(w, err)
 		return
@@ -129,9 +142,14 @@ func (s *app) listMedia(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.db.Query("SELECT "+sourceFields+` FROM media WHERE room_id=?
-		AND (author=? OR (? AND status='pending') OR (? AND status='accepted'))
-		ORDER BY (status='pending') DESC, (status='accepted') DESC, created DESC LIMIT 100`, room, id.ID, id.owner(), id.controller())
+	catalog := r.URL.Query().Get("catalog") == "1"
+	// History has a separate limit so that large seasons never hide active episodes.
+	rows, err := s.db.Query("SELECT "+sourceFields+` FROM media WHERE room_id=? AND (
+		(status='pending' AND (author=? OR ?)) OR
+		(status='accepted' AND (author=? OR ?)) OR
+		id IN (SELECT id FROM media WHERE room_id=? AND author=? AND status IN ('withdrawn','rejected')
+			ORDER BY created DESC,rowid DESC LIMIT 100))
+		ORDER BY created DESC,rowid DESC`, room, id.ID, id.owner(), id.ID, id.controller() || catalog, room, id.ID)
 	if err != nil {
 		internal(w, err)
 		return
@@ -144,6 +162,9 @@ func (s *app) listMedia(w http.ResponseWriter, r *http.Request) {
 			internal(w, err)
 			return
 		}
+		if !id.controller() && media.Author != id.ID {
+			media.Author, media.AuthorName, media.URL, media.BatchID = "", "", "", ""
+		}
 		result = append(result, media)
 	}
 	if err := rows.Err(); err != nil {
@@ -154,7 +175,10 @@ func (s *app) listMedia(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *app) reviewMedia(w http.ResponseWriter, r *http.Request) {
-	var input struct{ Action string }
+	var input struct {
+		Action string
+		Batch  bool
+	}
 	if !readJSON(w, r, &input) {
 		return
 	}
@@ -175,6 +199,11 @@ func (s *app) reviewMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var status string
+	if input.Batch && (media.BatchID == "" || media.Status != "pending" ||
+		(input.Action != "accept" && input.Action != "reject" && input.Action != "withdraw")) {
+		fail(w, 409, "这批片源已变更，请刷新后再试")
+		return
+	}
 	switch input.Action {
 	case "withdraw":
 		if (media.Status != "pending" || (!id.owner() && media.Author != id.ID)) && (media.Status != "accepted" || !id.owner()) {
@@ -209,6 +238,10 @@ func (s *app) reviewMedia(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "不支持的片源操作")
 		return
 	}
+	if status == "accepted" && media.Kind == "local" && !media.Uploaded {
+		fail(w, 409, "旧本地片源没有视频文件，请重新上传")
+		return
+	}
 	room, err := s.loadRoom(roomID)
 	if err != nil {
 		internal(w, err)
@@ -223,13 +256,33 @@ func (s *app) reviewMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("UPDATE media SET status=? WHERE room_id=? AND id=?", status, roomID, media.ID); err != nil {
+	if status == "accepted" && media.Series != "" && input.Action != "select" {
+		var conflict int
+		err = tx.QueryRow(`SELECT coalesce(min(p.episode),0) FROM media p JOIN media a
+			ON a.room_id=p.room_id AND a.series=p.series AND a.episode=p.episode AND a.status='accepted'
+			WHERE p.room_id=? AND p.status='pending' AND p.batch_id=? AND (? OR p.id=?)`,
+			roomID, media.BatchID, input.Batch, media.ID).Scan(&conflict)
+		if err != nil {
+			internal(w, err)
+			return
+		}
+		if conflict > 0 {
+			fail(w, 409, fmt.Sprintf("第 %d 集已在片单中，请先处理冲突的这一集", conflict))
+			return
+		}
+	}
+	if input.Batch {
+		_, err = tx.Exec("UPDATE media SET status=? WHERE room_id=? AND batch_id=? AND author=? AND status='pending'", status, roomID, media.BatchID, media.Author)
+	} else {
+		_, err = tx.Exec("UPDATE media SET status=? WHERE room_id=? AND id=?", status, roomID, media.ID)
+	}
+	if err != nil {
 		internal(w, err)
 		return
 	}
 	next := room.play
 	if clearCurrent || (selectNow && room.play.MediaID != media.ID) {
-		next = playback{Revision: room.version() + 1, Effective: s.now()}
+		next = playback{Revision: room.version() + 1, Effective: s.now(), Rate: 1}
 		if selectNow {
 			next.MediaID = media.ID
 		}
@@ -243,16 +296,26 @@ func (s *app) reviewMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if next.Revision != room.play.Revision {
-		room.play, room.pending = next, nil
-		room.waiting = nil
-		if next.MediaID == "" {
-			room.media = nil
-		} else {
-			room.media = &media
-		}
-		room.status = make(map[string]presence)
+		room.setSelection(next, &media)
+		s.broadcastRoom(roomID)
 	}
-	s.broadcastRoom(roomID)
-	s.notifySources(roomID, media.Author)
+	if media.Uploaded && (status == "withdrawn" || status == "rejected") {
+		s.removeStoredMedia(media.ID, false)
+		media.Uploaded = false
+	}
+	if input.Action != "select" {
+		// All viewers can browse accepted titles, but never other users' proposals.
+		s.notifySources(roomID, "")
+	}
 	reply(w, 200, media)
+}
+
+func (room *liveRoom) setSelection(next playback, media *source) {
+	room.play, room.pending = next, nil
+	room.waiting = nil
+	room.media = media
+	if next.MediaID == "" {
+		room.media = nil
+	}
+	room.status = make(map[string]presence)
 }

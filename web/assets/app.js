@@ -1,6 +1,5 @@
 import { $, action, api, avatar, bindForm, button, closeDialog, display, field, icon, modal,
-  node, notice, picture, roles, scenePicker, scenes, show, toast } from './ui.js';
-import { clearRoom, enterRoom } from './room.js?v=9';
+  node, notice, picture, roles, scenePicker, scenes, show, toast } from './ui.js?v=16';
 
 let account;
 let routeVersion = 0;
@@ -8,12 +7,14 @@ let roomQuery = 0;
 let filter = 'all';
 let page = 1;
 let scene = 'comet';
+let roomModule;
 const keys = Object.keys(scenes);
 
 function showScene(key) {
-  if (scene === key) return;
+  if (scene === key && $('landscape').firstElementChild) return;
   scene = key;
   const art = picture(key);
+  art.fetchPriority = 'high';
   art.className = 'hero-art ' + key;
   const applyImage = () => {
     if (scene !== key) return;
@@ -34,24 +35,29 @@ $('prevScene').onclick = () => moveScene(-1);
 $('nextScene').onclick = () => moveScene(1);
 $('randomScene').onclick = () => moveScene(1 + Math.floor(Math.random() * (keys.length - 1)));
 
-for (const key of keys.slice(1)) {
-  const card = button('', () => createRoom(key), 'tile');
-  card.setAttribute('aria-label', '用「' + scenes[key] + '」创建房间');
-  const label = node('span', '', 'tile-label');
-  const arrow = node('span', '', 'round');
-  arrow.append(icon('expand'));
-  label.append(node('b', scenes[key]), arrow);
-  card.append(picture(key), label);
-  $('sceneList').append(card);
+function loadLobbyArt() {
+  showScene(scene);
+  if ($('sceneList').childElementCount) return;
+  for (const key of keys.slice(1)) {
+    const card = button('', () => createRoom(key), 'tile');
+    card.setAttribute('aria-label', '用「' + scenes[key] + '」创建房间');
+    const label = node('span', '', 'tile-label');
+    const arrow = node('span', '', 'round');
+    arrow.append(icon('expand'));
+    label.append(node('b', scenes[key]), arrow);
+    card.append(picture(key,true), label);
+    $('sceneList').append(card);
+  }
 }
 
 $('helpButton').onclick = () => {
   const faq = node('div', '', 'details');
   const topics = [
     ['怎么邀请朋友一起看？','登录后创建房间，点击「邀请朋友」生成链接。成员使用邮箱账号加入，游客只需填写昵称。每间房可同时容纳 8 人。'],
-    ['可以播放哪些视频？','支持可跳转的 HTTPS MP4 视频直链、HLS（.m3u8）流和本地视频。HLS 片源需要允许房间成员的设备跨域读取播放清单和分段。网盘请选择生成的视频文件直链，普通分享页、登录页和需要账号密码的链接不能直接播放。每台设备直接读取片源，本地观影时大家要选择同一份文件。'],
-    ['谁能选片和控制播放？','所有人都能提交片源。房主审核后，房主和管理员可以选片、播放、暂停和拖动进度。成员可以聊天，游客可以跟随观看。'],
+    ['可以播放哪些视频？','支持 HTTPS 视频直链、HLS 点播和本地 MP4、WebM。点播放器的「添加片源」或「提交片源」，每行粘贴一条视频链接，可一次添加最多 100 集，并逐集检测播放。房主可整批导入，其他人提交后由房主逐集或整批审核。网盘需提供浏览器可访问的视频直链。'],
+    ['谁能选片和控制播放？','所有人都能提交片源。房主审核后，房主和管理员可以选片、播放、暂停、拖动进度和调节全房倍速。成员可以聊天，游客可以跟随观看。'],
     ['中途进房如何同步？','在播放器中点击「跟上进度」，浏览器会对齐房间当前时间。暂离后可点击「回到同步」。房主也可以在设置里选择「等大家」。'],
+    ['朋友打不开片源怎么办？','房主在电脑 Chrome 或 Edge 播放片源后，可以点击「共享画面」。观众点「观看共享」接收房主的画面和声音。请保持房主的房间页面打开。共享需要双方网络能建立直连。'],
     ['没有收到验证码？','先核对邮箱和垃圾邮件。验证码在 10 分钟内有效，60 秒后可以重发。已有账号可直接登录或找回密码。'],
   ];
   for (const [question, answer] of topics) {
@@ -212,8 +218,9 @@ function joinRoom() {
 async function inspect(token, parent) {
   const version = routeVersion;
   const info = await api('/invites/inspect','POST',{token});
-  if (version !== routeVersion || parent && !parent.isConnected) return;
   const guest = info.invite.role === 'guest';
+  if (!guest) await initialSession;
+  if (version !== routeVersion || parent && !parent.isConnected) return;
   const form = node('form');
   if (guest) form.append(field('游客昵称','name','text',{maxLength:24,placeholder:'填写你的昵称'}));
   bindForm(form, !guest && !account ? '登录后加入' : '加入房间', async data => {
@@ -258,7 +265,7 @@ async function loadRooms(requested = 'all', number = 1) {
     if (number === 1) list.replaceChildren();
     for (const room of result.rooms) {
       const card = button('', () => openRoom(room), 'tile room-card');
-      card.append(picture(room.scene), node('b',room.name),
+      card.append(picture(room.scene,true), node('b',room.name),
         node('small',roles[room.role] + '  ·  ' + room.online + ' 人在线  ·  ' + new Date(room.updated * 1000).toLocaleDateString('zh-CN')));
       list.append(card);
     }
@@ -283,13 +290,20 @@ async function loadRooms(requested = 'all', number = 1) {
 async function route() {
   const version = ++routeVersion;
   roomQuery++;
-  clearRoom();
+  roomModule?.clearRoom();
   closeDialog();
   const params = new URLSearchParams(location.hash.slice(1));
   const id = params.get('room');
   if (id && /^[a-f0-9]{48}$/.test(id)) {
     try {
-      await enterRoom(id, params.get('guest') === '1');
+      const guest = params.get('guest') === '1';
+      const [module,snapshot] = await Promise.all([
+        roomModule ?? import('./room.js?v=16'),
+        api('/rooms/' + id + (guest ? '?guest=1' : '')),
+      ]);
+      if (version !== routeVersion) return;
+      roomModule = module;
+      module.enterRoom(snapshot,guest);
       return;
     } catch (error) {
       if (version !== routeVersion) return;
@@ -298,12 +312,17 @@ async function route() {
     }
   }
   $('roomsList').replaceChildren();
+  if (location.hash === '#rooms') {
+    await initialSession;
+    if (version !== routeVersion) return;
+  }
   if (location.hash === '#rooms' && account) {
     display('library','我的房间');
     loadRooms();
     return;
   }
   display('lobby','观影大厅');
+  if (!params.has('invite')) loadLobbyArt();
   if (location.hash === '#rooms') {
     history.replaceState(null,'','/');
     auth('login', () => { location.hash = 'rooms'; }, {reason:'登录后查看你创建和加入的房间。'});
@@ -314,12 +333,16 @@ async function route() {
     try {
       await inspect(params.get('invite'));
     } catch (error) {
-      if (version === routeVersion) modal('邀请不可用',error.message,button('重新输入',joinRoom));
+      if (version === routeVersion) {
+        loadLobbyArt();
+        modal('邀请不可用',error.message,button('重新输入',joinRoom));
+      }
     }
   }
 }
 
-try { setAccount(await api('/me')); }
-catch (error) { if (error.status !== 401) toast(error.message); }
+const initialSession = api('/me').then(setAccount).catch(error => {
+  if (error.status !== 401) toast(error.message);
+});
 window.addEventListener('hashchange',route);
 route();

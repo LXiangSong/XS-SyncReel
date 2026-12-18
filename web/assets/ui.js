@@ -1,18 +1,20 @@
 export const $ = id => document.getElementById(id);
 export const roles = {owner:'房主', admin:'管理员', member:'成员', guest:'游客'};
 export const scenes = {comet:'星落山野', cabin:'暖炉小屋', coast:'夏日列车', neon:'霓虹之城', camp:'月下营地'};
-export const sceneImage = key => '/assets/' + (Object.hasOwn(scenes, key) ? key : 'comet') + '.jpg';
+export const sceneImage = key => '/assets/' + (Object.hasOwn(scenes, key) ? key : 'comet') + '.webp?v=13';
 export const show = (element, visible) => { element.hidden = !visible; };
 
-export async function api(path, method = 'GET', data) {
+export async function api(path, method = 'GET', data, { signal, keepalive } = {}) {
   let response;
   try {
     response = await fetch('/api/v1' + path, {
       method, credentials:'same-origin',
+      signal, keepalive,
       headers: data === undefined ? undefined : {'Content-Type':'application/json'},
       body: JSON.stringify(data),
     });
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error;
     throw new Error('连接中断，请检查网络后重试');
   }
   const result = await response.json().catch(() => null);
@@ -42,8 +44,10 @@ export function icon(name) {
   return svg;
 }
 
-export function picture(scene) {
+export function picture(scene, lazy = false) {
   const image = node('img');
+  image.decoding = 'async';
+  if (lazy) image.loading = 'lazy';
   image.src = sceneImage(scene);
   image.alt = '';
   return image;

@@ -38,6 +38,10 @@ type app struct {
 	mu    sync.Mutex
 	rooms map[string]*liveRoom
 
+	mediaDir      string
+	activeUploads map[string]bool
+	uploadSlots   chan struct{}
+
 	rateMu    sync.Mutex
 	limits    map[string]rateEntry
 	hashSlots chan struct{}
@@ -81,10 +85,24 @@ func newApp(path, origin string, devMail bool) (*app, error) {
 			return nil, err
 		}
 	}
+	if err := prepareMediaStorage(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := preparePlaybackStorage(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	mediaDir := filepath.Join(filepath.Dir(path), "media")
+	if err := os.MkdirAll(mediaDir, 0700); err != nil {
+		db.Close()
+		return nil, err
+	}
 	s := &app{
 		db: db, origin: origin, secure: strings.HasPrefix(origin, "https://"),
 		devMail: devMail, boot: time.Now(), epoch: randomID(), rooms: make(map[string]*liveRoom),
 		limits: make(map[string]rateEntry), hashSlots: make(chan struct{}, 2), mailSlots: make(chan struct{}, 2),
+		mediaDir: mediaDir, activeUploads: make(map[string]bool), uploadSlots: make(chan struct{}, 4),
 	}
 	if err := s.recoverPlayback(); err != nil {
 		db.Close()
@@ -136,12 +154,13 @@ CREATE TABLE IF NOT EXISTS media (
  id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id), author TEXT NOT NULL,
  author_name TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
  sha256 TEXT NOT NULL DEFAULT '', bytes INTEGER NOT NULL DEFAULT 0, duration INTEGER NOT NULL,
- status TEXT NOT NULL, created INTEGER NOT NULL
+ status TEXT NOT NULL, created INTEGER NOT NULL, content_type TEXT NOT NULL DEFAULT '',
+ series TEXT NOT NULL DEFAULT '', episode INTEGER NOT NULL DEFAULT 0, batch_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS room_media ON media(room_id, status, created);
 CREATE TABLE IF NOT EXISTS playback (
  room_id TEXT PRIMARY KEY REFERENCES rooms(id), media_id TEXT NOT NULL, revision INTEGER NOT NULL,
- position INTEGER NOT NULL, playing INTEGER NOT NULL DEFAULT 0
+ position INTEGER NOT NULL, playing INTEGER NOT NULL DEFAULT 0, rate REAL NOT NULL DEFAULT 1
 );
 `
 
@@ -165,7 +184,12 @@ func (s *app) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/rooms/{room}/invites/{invite}", s.revokeInvite)
 	mux.HandleFunc("GET /api/v1/rooms/{room}/source-proposals", s.listMedia)
 	mux.HandleFunc("POST /api/v1/rooms/{room}/source-proposals", s.submitMedia)
+	mux.HandleFunc("POST /api/v1/rooms/{room}/series", s.importSeries)
 	mux.HandleFunc("PATCH /api/v1/rooms/{room}/source-proposals/{media}", s.reviewMedia)
+	mux.HandleFunc("PUT /api/v1/rooms/{room}/uploads/{media}", s.startUpload)
+	mux.HandleFunc("PATCH /api/v1/rooms/{room}/uploads/{media}", s.appendUpload)
+	mux.HandleFunc("DELETE /api/v1/rooms/{room}/uploads/{media}", s.cancelUpload)
+	mux.HandleFunc("GET /api/v1/rooms/{room}/media/{media}", s.playRoomFile)
 	mux.HandleFunc("PATCH /api/v1/rooms/{room}/members/{member}", s.manageMember)
 	mux.HandleFunc("POST /api/v1/rooms/{room}/leave", s.leaveRoom)
 	mux.HandleFunc("DELETE /api/v1/rooms/{room}", s.closeRoom)
@@ -179,7 +203,7 @@ func (s *app) routes() http.Handler {
 		reply(w, 200, map[string]string{"status": "ok"})
 	})
 	files, _ := fs.Sub(webFiles, "web")
-	static := http.FileServer(http.FS(files))
+	static := staticSite(files)
 
 	mux.HandleFunc("GET /a07bc8e71627724d668025cfb1282935.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
@@ -198,11 +222,11 @@ func (s *app) routes() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src https: blob:; connect-src 'self' https: "+strings.Replace(s.origin, "http", "ws", 1)+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self' https: blob:; connect-src 'self' https: "+strings.Replace(s.origin, "http", "ws", 1)+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 			origin := r.Header.Get("Origin")
-			if (r.Method != http.MethodGet && origin != s.origin) || (origin != "" && origin != s.origin) {
+			if (r.Method != http.MethodGet && r.Method != http.MethodHead && origin != s.origin) || (origin != "" && origin != s.origin) {
 				reply(w, 403, map[string]string{"error": "请从正式站点打开后再操作", "origin": s.origin})
 				return
 			}
@@ -212,7 +236,11 @@ func (s *app) routes() http.Handler {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, dest any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	return readLimitedJSON(w, r, dest, 16<<10)
+}
+
+func readLimitedJSON(w http.ResponseWriter, r *http.Request, dest any, limit int64) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dest); err != nil || decoder.Decode(new(any)) != io.EOF {
 		fail(w, 400, "请求数据格式有误")

@@ -1,6 +1,24 @@
-import { action, bindForm, button, field, modal, node, notice, show } from './ui.js';
+import { action, api, bindForm, button, field, modal, node, notice, show } from './ui.js?v=16';
+import { maxFileSize, uploadID, uploadVideo } from './upload.js?v=16';
+import { seriesForm } from './series.js?v=16';
 
 const hlsPlayers = new WeakMap();
+let hlsLibrary;
+
+function loadHlsLibrary() {
+  hlsLibrary ??= new Promise((resolve,reject) => {
+    const script = node('script');
+    script.src = '/assets/vendor/hls.min.js?v=175';
+    script.onload = () => resolve(window.Hls);
+    script.onerror = () => {
+      script.remove();
+      hlsLibrary = undefined;
+      reject(new Error('视频组件加载失败，请重新加载。'));
+    };
+    document.head.append(script);
+  });
+  return hlsLibrary;
+}
 
 const requestStages = [
   [/manifest/i,'主播放清单'],
@@ -37,7 +55,7 @@ export function describeStreamError({status=0,type='',detail='',host=''}) {
   const stage=requestStage(detail);
   const source=host ? `（${host}）` : '';
   if (status === 401 || status === 403) {
-    return `${stage}${source}拒绝访问（HTTP ${status}）。链接可能已过期或限制当前网络，请房主更换片源。`;
+    return `${stage}${source}拒绝访问（HTTP ${status}）。请房主更换片源，或在能播放的设备上开启共享。`;
   }
   if (/timeout/i.test(detail) || status===408 || status===504) {
     return `${stage}${source}加载超时。请在网络稳定后重新加载。`;
@@ -63,74 +81,86 @@ export function describeMediaError(element) {
 }
 
 function stopHls(element) {
-  const player = hlsPlayers.get(element);
-  if (!player) return;
+  const state = hlsPlayers.get(element);
   hlsPlayers.delete(element);
-  player.destroy();
+  state?.player?.destroy();
 }
 
 export function loadMediaSource(element, url, startPosition=0) {
   stopHls(element);
   const path = new URL(url,location.href).pathname;
-  if (!/\.m3u8$/i.test(path)) {
+  const hls = /\.m3u8$/i.test(path);
+  const nativeHls = hls && element.canPlayType('application/vnd.apple.mpegurl');
+  const native = () => {
     element.src = url;
     element.load();
-    return;
-  }
+  };
+  if (!hls || (nativeHls && !window.MediaSource && !window.ManagedMediaSource)) return native();
 
-  const Hls = window.Hls;
-  if (Hls?.isSupported()) {
-    const player = new Hls({
-      startPosition,
-      startLevel:0,
-      capLevelToPlayerSize:true,
-      maxMaxBufferLength:30,
-      backBufferLength:30,
-      manifestLoadPolicy:loadPolicy(),
-      playlistLoadPolicy:loadPolicy(),
-      fragLoadPolicy:loadPolicy(25000,90000),
-      keyLoadPolicy:loadPolicy(),
-      xhrSetup(xhr) {
-        xhr.addEventListener('progress',() => {
-          if (hlsPlayers.get(element)===player) element.dispatchEvent(new Event('hlsprogress'));
-        });
-      },
-    });
-    hlsPlayers.set(element,player);
-    let recoveryAttempts = 0;
-    let failed = false;
-    player.on(Hls.Events.ERROR,(_event,error) => {
-      if (failed || hlsPlayers.get(element) !== player) return;
-      const status = Number(error.response?.code || error.networkDetails?.status || 0);
-      const denied = status===401 || status===403;
-      if (!error.fatal && (!denied || error.frag?.type==='subtitle' || /subtitle/i.test(error.details))) return;
-      if (error.type === Hls.ErrorTypes.MEDIA_ERROR && element.error?.code === 3 && recoveryAttempts < 1) {
-        recoveryAttempts++;
-        player.recoverMediaError();
-        return;
-      }
-      failed=true;
-      const failedURL=error.response?.url || error.networkDetails?.responseURL || error.url || error.frag?.url;
-      let host=new URL(url).hostname;
-      if (failedURL) {
-        try { host=new URL(failedURL,url).hostname; } catch { /* Malformed playlist URI. */ }
-      }
-      // The stream controller can reschedule a denied fragment even after the loader stops retrying.
-      player.stopLoad();
-      element.dispatchEvent(new CustomEvent('hlsfatal',{detail:{status,type:error.type,detail:error.details,host}}));
-    });
-    player.loadSource(url);
-    player.attachMedia(element);
-    return;
-  }
+  const state = {};
+  hlsPlayers.set(element,state);
+  const attach = Hls => {
+    if (hlsPlayers.get(element) !== state) return;
+    if (Hls?.isSupported()) return attachHls(element,url,startPosition,state,Hls);
+    hlsPlayers.delete(element);
+    if (nativeHls) return native();
+    throw new Error('此设备的浏览器不支持 HLS 视频，请换用 MP4 片源。');
+  };
+  if (window.Hls) return attach(window.Hls);
+  return loadHlsLibrary().then(attach,error => {
+    if (!nativeHls) throw error;
+    attach();
+  });
+}
 
-  if (element.canPlayType('application/vnd.apple.mpegurl')) {
-    element.src = url;
-    element.load();
-    return;
-  }
+function attachHls(element, url, startPosition, state, Hls) {
+  const preview = element.controls;
+  const player = new Hls({
+    startPosition,
+    startLevel:0,
+    capLevelToPlayerSize:true,
+    maxBufferLength:preview ? 10 : 30,
+    maxMaxBufferLength:preview ? 10 : 60,
+    backBufferLength:preview ? 10 : 90,
+    manifestLoadPolicy:loadPolicy(),
+    playlistLoadPolicy:loadPolicy(),
+    fragLoadPolicy:loadPolicy(25000,90000),
+    keyLoadPolicy:loadPolicy(),
+    xhrSetup(xhr) {
+      xhr.addEventListener('progress',() => {
+        if (hlsPlayers.get(element)===state) element.dispatchEvent(new Event('hlsprogress'));
+      });
+    },
+  });
+  state.player = player;
+  let recoveryAttempts = 0;
+  let failed = false;
+  player.on(Hls.Events.ERROR,(_event,error) => {
+    if (failed || hlsPlayers.get(element) !== state) return;
+    const status = Number(error.response?.code || error.networkDetails?.status || 0);
+    const denied = status===401 || status===403;
+    if (!error.fatal && (!denied || error.frag?.type==='subtitle' || /subtitle/i.test(error.details))) return;
+    if (error.type === Hls.ErrorTypes.MEDIA_ERROR && element.error?.code === 3 && recoveryAttempts < 1) {
+      recoveryAttempts++;
+      player.recoverMediaError();
+      return;
+    }
+    failed=true;
+    const failedURL=error.response?.url || error.networkDetails?.responseURL || error.url || error.frag?.url;
+    let host=new URL(url).hostname;
+    if (failedURL) {
+      try { host=new URL(failedURL,url).hostname; } catch { /* Malformed playlist URI. */ }
+    }
+    // The stream controller can reschedule a denied fragment even after the loader stops retrying.
+    player.stopLoad();
+    element.dispatchEvent(new CustomEvent('hlsfatal',{detail:{status,type:error.type,detail:error.details,host}}));
+  });
+  player.loadSource(url);
+  player.attachMedia(element);
+}
 
-  throw new Error('此设备的浏览器不支持 HLS 视频，请换用 MP4 片源。');
+export function usesHlsJS(element) {
+  return hlsPlayers.has(element);
 }
 
 export function releaseMediaSource(element) {
@@ -193,7 +223,7 @@ export function waitVideoInfo(element, signal, expectedSeconds) {
       if (error) reject(error); else resolve(duration);
     }
     function check(expired) {
-      const playlist = hlsPlayers.get(element)?.latestLevelDetails;
+      const playlist = hlsPlayers.get(element)?.player?.latestLevelDetails;
       if (playlist?.live) {
         finish(new Error('仅支持有明确片长的点播视频。'));
         return;
@@ -236,30 +266,12 @@ export function waitVideoInfo(element, signal, expectedSeconds) {
   });
 }
 
-export function hashFile(file, signal, progress) {
-  return new Promise((resolve,reject)=>{
-    const worker = new Worker('/assets/file-worker.js');
-    function finish(error,hash) {
-      signal?.removeEventListener('abort',abort);
-      worker.terminate();
-      if (error) reject(error); else resolve(hash);
-    }
-    const abort=()=>finish(signal.reason);
-    if (signal?.aborted) { abort(); return; }
-    signal?.addEventListener('abort',abort,{once:true});
-    worker.onmessage = event=>{
-      if (event.data.hash) finish(null,event.data.hash);
-      else if (event.data.error) finish(new Error(event.data.error));
-      else progress(event.data.progress);
-    };
-    worker.onerror=()=>finish(new Error('计算文件指纹失败'));
-    worker.postMessage(file);
-  });
-}
 function validateLink(raw) {
   let parsed;
   try { parsed = new URL(raw); } catch { throw new Error('请输入完整的 HTTPS 视频直链'); }
-  if (parsed.protocol!=='https:' || parsed.username || parsed.password ||
+  if (raw.length>4096 || /[\\\r\n\t]/.test(raw) || parsed.href.length>4096 ||
+    parsed.protocol!=='https:' || parsed.username || parsed.password ||
+    !parsed.hostname.includes('.') || /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(parsed.hostname) ||
     /(?:^|\.)(localhost|local|internal)\.?$/i.test(parsed.hostname) ||
     /^(?:0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|\[)/i.test(parsed.hostname)) {
     throw new Error('只接受公开 HTTPS 视频直链');
@@ -292,23 +304,39 @@ function release(preview) {
   preview.load();
 }
 
-export function reviewPreview(media, decisions) {
+async function probeEpisode(url, signal) {
+  const preview = previewPlayer();
+  preview.muted = true;
+  preview.preload = 'auto';
+  try {
+    await loadMediaSource(preview,url);
+    signal.throwIfAborted();
+    if (preview.error) throw new Error(describeMediaError(preview));
+    const duration = await testSource(preview,signal);
+    if (duration>86400000) throw new Error('片长超过 24 小时');
+    return duration;
+  } finally {
+    release(preview);
+  }
+}
+
+export async function reviewPreview(media, url, decisions) {
   const preview = previewPlayer();
   const controls = node('div','','row source-actions');
-  const signal = modal(media.title,new URL(media.url).hostname,preview,controls);
+  const signal = modal(media.title,media.kind === 'local' ? '房间上传' : new URL(url).hostname,preview,controls);
   decisions(controls,signal);
   signal.addEventListener('abort',() => release(preview));
-  try {
-    loadMediaSource(preview,media.url);
-  } catch(error) {
-    notice(preview.parentElement,error.message,true);
-  }
   preview.addEventListener('hlsfatal',event => {
     if (!signal.aborted) notice(preview.parentElement,describeStreamError(event.detail),true);
   });
   preview.onerror = () => {
-    if (!signal.aborted) notice(preview.parentElement,describeMediaError(preview),true);
+    if (!signal.aborted && !hlsPlayers.has(preview)) notice(preview.parentElement,describeMediaError(preview),true);
   };
+  try {
+    await loadMediaSource(preview,url);
+  } catch(error) {
+    if (!signal.aborted) notice(preview.parentElement,error.message,true);
+  }
 }
 
 export function formatTime(seconds) {
@@ -318,18 +346,24 @@ export function formatTime(seconds) {
   return hours + pair(Math.floor(total/60)%60) + ':' + pair(total%60);
 }
 
-export function propose(owner, hasCurrent, submit) {
+export function propose({owner,hasCurrent,initialMode,sourcePath,uploadPath,series}, submit) {
   const tabs = node('div','','modes');
   const form = node('form');
-  const signal = modal(owner ? '添加片源' : '提交片源','',tabs,form);
+  const batch = node('div','','series-import');
+  const signal = modal(owner ? '添加片源' : '提交片源','',tabs,form,batch);
+  const importer = seriesForm(batch, { ...series, owner, hasCurrent, signal, validateLink, probeEpisode, formatTime });
   const preview = previewPlayer();
-  signal.addEventListener('abort', () => release(preview));
+  signal.addEventListener('abort', () => {
+    release(preview);
+    discardTransfer();
+  });
   let attempt;
   let file;
   let metadata;
+  let transfer;
   const fileInput = node('input');
   fileInput.type = 'file';
-  fileInput.accept = 'video/*,.mkv,.mov,.webm,.m4v';
+  fileInput.accept = 'video/mp4,video/webm,.mp4,.mov,.webm,.m4v';
   fileInput.hidden = true;
   const link = field('HTTPS 视频直链','url','url',{maxLength:4096,placeholder:'https://…/movie.mp4 或 video.m3u8'});
   const choose = button('选择本地视频', () => fileInput.click(), 'button file-select','folder');
@@ -337,6 +371,14 @@ export function propose(owner, hasCurrent, submit) {
   const result = node('div');
   const hint = node('p','','hint');
   const summary = node('div','','row source-summary');
+  const uploadBox = node('div','','upload-status');
+  const progress = node('progress');
+  progress.max = 100;
+  progress.setAttribute('aria-label','视频上传进度');
+  const uploadStatus = node('p','','hint');
+  uploadStatus.setAttribute('role','status');
+  const cancelUpload = button('取消上传',() => changeMode('local'),'text-action');
+  uploadBox.append(progress,uploadStatus,cancelUpload);
   const switchOption = node('label','','row toggle');
   const switchNow = node('input');
   switchNow.type = 'checkbox';
@@ -348,18 +390,55 @@ export function propose(owner, hasCurrent, submit) {
     await verify(url);
   }, 'button','play');
   const urlTab = button('视频直链', () => changeMode('url'), '', 'link');
-  const cloudTab = button('网盘直链', () => changeMode('cloud'), '', 'list');
+  const batchTab = button('批量导入', () => changeMode('batch'), '', 'list');
   const localTab = button('本地文件', () => changeMode('local'), '', 'folder');
-  tabs.append(urlTab,cloudTab,localTab);
-  form.append(hint,link,check,choose,fileInput,result,cancelCheck,summary,preview,title,switchOption);
+  tabs.append(urlTab,batchTab,localTab);
+  form.append(hint,link,check,choose,fileInput,result,cancelCheck,summary,preview,title,switchOption,uploadBox);
   const label = hasCurrent ? '加入片单' : '确认并切换片源';
   const send = bindForm(form,owner ? label : '提交给房主', async data => {
     if (!metadata || !data.title.trim()) throw new Error('请先完成检测并填写影片名称');
-    await submit({...metadata,title:data.title.trim()},file,signal,!hasCurrent || switchNow.checked);
+    const payload = {...metadata,title:data.title.trim()};
+    const switchSource = !hasCurrent || switchNow.checked;
+    if (!file) {
+      await submit(await api(sourcePath,'POST',payload),signal,switchSource);
+      return;
+    }
+    const task = transfer ??= {path:uploadPath(uploadID())};
+    task.controller = new AbortController();
+    show(uploadBox,true);
+    show(summary,false);
+    uploadStatus.textContent = '正在连接上传服务…';
+    try {
+      const media = await uploadVideo(task.path,file,payload,task.controller.signal,(percent,retry) => {
+        progress.value = percent;
+        uploadStatus.textContent = retry ? '连接中断，正在重试 · ' + percent + '%' :
+          percent === 100 ? '正在保存视频…' : '正在上传 · ' + percent + '%';
+      });
+      transfer = undefined;
+      show(uploadBox,false);
+      await submit(media,signal,switchSource,file);
+    } catch (error) {
+      if (!task.controller.signal.aborted) {
+        if (error.status === 415) {
+          discardTransfer();
+          show(uploadBox,false);
+          show(summary,true);
+        } else uploadStatus.textContent = '再次确认可从已上传的位置继续。';
+        throw error;
+      }
+    }
   });
 
+  function discardTransfer() {
+    if (!transfer) return;
+    const task = transfer;
+    transfer = undefined;
+    task.controller?.abort();
+    api(task.path,'DELETE',undefined,{keepalive:true}).catch(() => {});
+  }
   function invalidate() {
     attempt?.abort();
+    discardTransfer();
     release(preview);
     metadata = null;
     result.replaceChildren();
@@ -369,6 +448,7 @@ export function propose(owner, hasCurrent, submit) {
     show(cancelCheck,false);
     show(preview,false);
     show(result,false);
+    show(uploadBox,false);
     show(title,false);
     show(send,false);
     title.querySelector('input').disabled = true;
@@ -378,7 +458,11 @@ export function propose(owner, hasCurrent, submit) {
   function changeMode(mode) {
     invalidate();
     const local = mode === 'local';
-    const cloud = mode === 'cloud';
+    const multiple = mode === 'batch';
+    if (!multiple) importer.stop();
+    else importer.refresh();
+    show(form,!multiple);
+    show(batch,multiple);
     file = undefined;
     switchNow.checked = false;
     show(tabs,true);
@@ -390,15 +474,11 @@ export function propose(owner, hasCurrent, submit) {
     show(check,!local);
     link.querySelector('input').disabled = local;
     urlTab.setAttribute('aria-pressed',mode === 'url');
-    cloudTab.setAttribute('aria-pressed',cloud);
+    batchTab.setAttribute('aria-pressed',multiple);
     localTab.setAttribute('aria-pressed',local);
-    link.firstChild.textContent = cloud ? 'HTTPS 网盘播放直链' : 'HTTPS 视频直链';
-    link.querySelector('input').placeholder = cloud ? '粘贴网盘生成的 HTTPS 视频文件直链' : 'https://…/movie.mp4 或 video.m3u8';
     hint.textContent = local
-      ? '每位观众都需选择同一份视频。只共享文件指纹、大小和时长。'
-      : cloud
-        ? '需要网盘生成的 HTTPS 文件直链。链接和其中的访问令牌会对观众可见。'
-        : '支持可跳转的 MP4 和允许跨域访问的 HLS 点播清单。每位观众都会直连片源。';
+      ? '上传一次，房内观众就能直接播放。支持可在浏览器播放的 MP4、WebM，单个文件最多 4 GiB。'
+      : '粘贴多行链接可批量导入。支持 MP4、HLS 点播和网盘文件直链，播放地址会对观众可见。';
   }
   async function verify(url) {
     invalidate();
@@ -416,11 +496,10 @@ export function propose(owner, hasCurrent, submit) {
       if (file) {
         preview.src = URL.createObjectURL(file);
         preview.load();
-      } else loadMediaSource(preview,url);
+      } else await loadMediaSource(preview,url);
       const duration = await testSource(preview, controller.signal);
       if (file) {
-        const sha256 = await hashFile(file,controller.signal,percent => notice(result,'正在核验文件 · ' + percent + '%'));
-        metadata = {kind:'local',bytes:file.size,sha256,duration};
+        metadata = {bytes:file.size,duration};
       } else {
         metadata = {kind:'url',url,duration};
       }
@@ -429,7 +508,7 @@ export function propose(owner, hasCurrent, submit) {
       name.disabled = false;
       name.value = file ? file.name.replace(/\.[^.]+$/,'').slice(0,120) : '';
       preview.currentTime = 0;
-      const mode = file ? 'local' : cloudTab.getAttribute('aria-pressed') === 'true' ? 'cloud' : 'url';
+      const mode = file ? 'local' : 'url';
       const source = file ? '本地文件' : new URL(url).hostname;
       summary.replaceChildren(node('span',source,'grow'),node('time',formatTime(duration/1000)),
         button('重选',() => changeMode(mode),'text-action','refresh'));
@@ -455,6 +534,13 @@ export function propose(owner, hasCurrent, submit) {
     }
   }
   link.querySelector('input').oninput = invalidate;
+  link.querySelector('input').onpaste = event => {
+    const text = event.clipboardData?.getData('text')?.trim();
+    if (!text || !/[\r\n]/.test(text)) return;
+    event.preventDefault();
+    changeMode('batch');
+    importer.paste(text);
+  };
   link.querySelector('input').onkeydown = event => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -466,7 +552,13 @@ export function propose(owner, hasCurrent, submit) {
     file = fileInput.files[0];
     fileInput.value = '';
     choose.textContent = file.name;
+    if (!file.size || file.size > maxFileSize) {
+      invalidate();
+      show(result,true);
+      notice(result,'请选择不超过 4 GiB 的视频文件。',true);
+      return;
+    }
     verify();
   };
-  changeMode('url');
+  changeMode(initialMode);
 }

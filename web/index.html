@@ -7,9 +7,8 @@
   <meta name="theme-color" content="#0c0e14">
   <title>XS-SyncReel · 观影大厅</title>
   <link rel="icon" href="/assets/favicon.svg">
-  <link rel="stylesheet" href="/assets/app.css?v=9">
-  <script defer src="/assets/vendor/hls.min.js?v=175"></script>
-  <script type="module" src="/assets/app.js?v=9"></script>
+  <link rel="stylesheet" href="/assets/app.css?v=14">
+  <script type="module" src="/assets/app.js?v=16"></script>
 </head>
 <body data-view="lobby">
   <header class="topbar">
@@ -26,7 +25,7 @@
   <main>
     <section id="lobby">
       <div class="hero">
-        <div id="landscape" aria-hidden="true"><img src="/assets/comet.jpg" class="hero-art comet" alt="" fetchpriority="high"></div>
+        <div id="landscape" aria-hidden="true"></div>
         <div class="wrap hero-inner">
           <div class="intro">
             <h1>距离再远，<br>也能<span>一起看<svg viewBox="0 0 212 17" preserveAspectRatio="none" aria-hidden="true"><path d="M2 14Q69 -5 203 4L210 8Q98 4 8 16L13 13Z"/></svg></span>。</h1>
@@ -83,7 +82,8 @@
       <div class="cinema">
         <div class="stage">
           <div id="frame" tabindex="0" aria-label="同步播放器">
-            <video id="video" playsinline preload="metadata"></video>
+            <video id="video" playsinline preload="auto"></video>
+            <video id="sharedVideo" playsinline hidden></video>
             <div id="videoPoster"></div>
             <div id="emptyRoom">
               <h2 id="waitingTitle">今天看点什么？</h2>
@@ -96,6 +96,10 @@
                 <button id="playPause" aria-label="播放"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg></button>
                 <span id="timecode">00:00 / 00:00</span>
                 <span id="syncLabel"></span>
+                <button id="rateButton" aria-controls="rateMenu" aria-expanded="false" aria-label="全房倍速" title="全房倍速">1×</button>
+                <div id="rateMenu" role="group" aria-label="选择全房倍速" hidden>
+                  <span>倍速</span>
+                </div>
                 <button id="volumeButton" aria-label="静音"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#volume"></use></svg></button>
                 <input id="volume" aria-label="音量" type="range" min="0" max="1" step="0.05" value="1">
                 <button id="fullscreenButton" aria-label="全屏"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#full"></use></svg></button>
@@ -109,6 +113,7 @@
             </div>
             <button id="readyButton" class="button primary" hidden>准备播放</button>
             <button id="sourceButton" class="button" hidden></button>
+            <button id="shareButton" class="button" hidden>共享画面</button>
           </div>
         </div>
         <aside class="rail">
@@ -129,11 +134,23 @@
             <div id="membersList"></div>
           </section>
           <section id="sourcesPanel" class="tab-panel" aria-label="片源" hidden>
+            <div class="source-bar">
+              <div id="sourceViews" role="group" aria-label="片源分类">
+                <button data-view="library">片单</button>
+                <button data-view="pending" hidden>待审</button>
+              </div>
+              <button id="toggleSearch" aria-label="搜索片单" title="搜索片单" aria-expanded="false" aria-controls="sourceSearch" hidden>
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+              </button>
+              <button id="sourceHistory" data-view="history" aria-label="处理记录" title="处理记录" aria-pressed="false" hidden>
+                <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#clock"></use></svg>
+              </button>
+            </div>
+            <input type="search" id="sourceSearch" aria-label="搜索剧名、标题或集号" placeholder="搜索剧名、标题或集号" hidden>
             <div id="sourceList"></div>
           </section>
         </aside>
       </div>
-      <input id="bindLocal" type="file" accept="video/*" hidden>
     </section>
   </main>
   <dialog id="dialog" aria-labelledby="dialogTitle">

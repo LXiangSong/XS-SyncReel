@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -514,6 +515,9 @@ func (s *app) closeRoom(w http.ResponseWriter, r *http.Request) {
 			s.dropClient(live, client)
 		}
 		delete(s.rooms, room)
+	}
+	if err := s.reapStoredMedia(room, time.Now()); err != nil {
+		log.Printf("room media cleanup failed (%T)", err)
 	}
 	reply(w, 200, map[string]bool{"ok": true})
 }

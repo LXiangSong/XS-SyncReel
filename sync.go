@@ -13,17 +13,18 @@ import (
 )
 
 type playback struct {
-	MediaID   string `json:"mediaId"`
-	Revision  int64  `json:"revision"`
-	Position  int64  `json:"position"`
-	Effective int64  `json:"effectiveAt"`
-	Playing   bool   `json:"playing"`
+	MediaID   string  `json:"mediaId"`
+	Revision  int64   `json:"revision"`
+	Position  int64   `json:"position"`
+	Effective int64   `json:"effectiveAt"`
+	Playing   bool    `json:"playing"`
+	Rate      float64 `json:"rate"`
 }
 
 func (p playback) position(now, duration int64) int64 {
 	value := p.Position
 	if p.Playing && now > p.Effective {
-		value += now - p.Effective
+		value += int64(float64(now-p.Effective) * p.Rate)
 	}
 	return min(duration, max(0, value))
 }
@@ -57,6 +58,7 @@ type liveRoom struct {
 	media           *source
 	play            playback
 	pending         *pendingPlayback
+	share           *playerShare
 	clients         map[*socketClient]bool
 	active          map[string]*socketClient
 	status          map[string]presence
@@ -90,9 +92,9 @@ func (s *app) loadRoom(id string) (*liveRoom, error) {
 	if err != nil {
 		return nil, err
 	}
-	room.play.Effective = s.now()
-	err = s.db.QueryRow("SELECT media_id,revision,position,playing FROM playback WHERE room_id=?", id).
-		Scan(&room.play.MediaID, &room.play.Revision, &room.play.Position, &room.play.Playing)
+	room.play.Effective, room.play.Rate = s.now(), 1
+	err = s.db.QueryRow("SELECT media_id,revision,position,playing,rate FROM playback WHERE room_id=?", id).
+		Scan(&room.play.MediaID, &room.play.Revision, &room.play.Position, &room.play.Playing, &room.play.Rate)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -112,9 +114,20 @@ type executor interface {
 }
 
 func savePlayback(target executor, room string, state playback, position int64) error {
-	_, err := target.Exec(`INSERT INTO playback (room_id,media_id,revision,position,playing) VALUES (?,?,?,?,?)
-		ON CONFLICT(room_id) DO UPDATE SET media_id=excluded.media_id,revision=excluded.revision,position=excluded.position,playing=excluded.playing`,
-		room, state.MediaID, state.Revision, position, state.Playing)
+	_, err := target.Exec(`INSERT INTO playback (room_id,media_id,revision,position,playing,rate) VALUES (?,?,?,?,?,?)
+		ON CONFLICT(room_id) DO UPDATE SET media_id=excluded.media_id,revision=excluded.revision,
+		position=excluded.position,playing=excluded.playing,rate=excluded.rate`,
+		room, state.MediaID, state.Revision, position, state.Playing, state.Rate)
+	return err
+}
+
+func preparePlaybackStorage(db *sql.DB) error {
+	var hasRate bool
+	err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('playback') WHERE name='rate')").Scan(&hasRate)
+	if err != nil || hasRate {
+		return err
+	}
+	_, err = db.Exec("ALTER TABLE playback ADD COLUMN rate REAL NOT NULL DEFAULT 1")
 	return err
 }
 
@@ -143,12 +156,16 @@ type roomState struct {
 	Members    []onlineMember `json:"members,omitempty"`
 	Chat       []message      `json:"chat,omitempty"`
 	WaitAll    bool           `json:"waitAll"`
+	ShareID    string         `json:"shareId,omitempty"`
 }
 
 func (s *app) snapshot(room *liveRoom, id identity, client *socketClient) roomState {
 	state := roomState{Type: "state", Scene: room.scene, ID: room.id, Name: room.name, Identity: id, Online: room.online(), Leader: room.active[id.ID] == client, Media: room.media, Playback: room.play, ClockEpoch: s.epoch, Clock: s.now(), WaitAll: room.waitAll}
 	if room.pending != nil {
 		state.Pending = &room.pending.playback
+	}
+	if state.Leader && room.share != nil {
+		state.ShareID = room.share.id
 	}
 	if id.Role != "guest" {
 		for member, connection := range room.active {
@@ -159,7 +176,7 @@ func (s *app) snapshot(room *liveRoom, id identity, client *socketClient) roomSt
 	// A snapshot queued for a connection must stay valid if the room changes.
 	if state.Media != nil {
 		media := *state.Media
-		media.Author, media.AuthorName = "", ""
+		media.Author, media.AuthorName, media.BatchID = "", "", ""
 		state.Media = &media
 	}
 	return state
@@ -185,6 +202,7 @@ func (s *app) dropClient(room *liveRoom, client *socketClient) {
 	}
 	delete(room.clients, client)
 	close(client.send)
+	s.detachShare(room, client)
 	if room.active[client.identity.ID] == client {
 		delete(room.active, client.identity.ID)
 		delete(room.status, client.identity.ID)
@@ -216,7 +234,7 @@ func (s *app) send(room *liveRoom, client *socketClient, packet any) {
 func (s *app) notifySources(roomID, author string) {
 	if room := s.rooms[roomID]; room != nil {
 		for client := range room.clients {
-			if client.identity.controller() || client.identity.ID == author {
+			if author == "" || client.identity.controller() || client.identity.ID == author {
 				s.send(room, client, map[string]string{"type": "sources"})
 			}
 		}
@@ -234,6 +252,9 @@ func (s *app) broadcastRoom(roomID string) {
 			continue
 		}
 		client.identity = id
+	}
+	if share := room.share; share != nil && (!share.owner.identity.owner() || room.play.MediaID != share.mediaID) {
+		room.share = nil
 	}
 	if room.pending != nil {
 		allowed := false
@@ -335,8 +356,12 @@ type socketRequest struct {
 	MediaID   string  `json:"mediaId"`
 	Revision  int64   `json:"revision"`
 	Position  int64   `json:"position"`
+	Rate      float64 `json:"rate"`
 	Text      string  `json:"text"`
 	State     string  `json:"state"`
+	ShareID   string  `json:"shareId"`
+	PeerID    string  `json:"peerId"`
+	Payload   string  `json:"payload"`
 	T0        float64 `json:"t0"`
 }
 
@@ -351,7 +376,8 @@ func (s *app) readSocket(room *liveRoom, client *socketClient) {
 		}
 		s.broadcastRoom(room.id)
 	}()
-	conn.SetReadLimit(8 << 10)
+	// WebRTC session descriptions can exceed 8 KiB even for a single video track.
+	conn.SetReadLimit(24 << 10)
 	_ = conn.SetReadDeadline(time.Now().Add(50 * time.Second))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(50 * time.Second)) })
 	for {
@@ -364,7 +390,7 @@ func (s *app) readSocket(room *liveRoom, client *socketClient) {
 			return
 		}
 		var input socketRequest
-		if err := json.Unmarshal(data, &input); err != nil {
+		if err := json.Unmarshal(data, &input); err != nil || (input.Type != "share" && len(data) > 8<<10) {
 			return
 		}
 		s.mu.Lock()
@@ -391,6 +417,9 @@ func (s *app) applySocket(room *liveRoom, client *socketClient, input socketRequ
 	case "clock":
 		s.send(room, client, map[string]any{"type": "clock", "t0": input.T0, "t1": received, "t2": s.now(), "epoch": s.epoch})
 	case "takeover":
+		if previous := room.active[id.ID]; previous != nil && previous != client {
+			s.detachShare(room, previous)
+		}
 		room.active[id.ID] = client
 		delete(room.status, id.ID)
 		delete(room.waiting, id.ID)
@@ -398,6 +427,8 @@ func (s *app) applySocket(room *liveRoom, client *socketClient, input socketRequ
 			delete(room.pending.waiting, id.ID)
 		}
 		s.broadcastRoom(room.id)
+	case "share":
+		s.signalShare(room, client, input)
 	case "presence":
 		if room.active[id.ID] != client || room.media == nil || input.MediaID != room.media.ID {
 			return
@@ -467,8 +498,11 @@ func (s *app) control(room *liveRoom, client *socketClient, input socketRequest)
 			base.Effective = now
 		}
 	}
-	next := playback{MediaID: room.play.MediaID, Revision: room.version() + 1, Effective: effective, Playing: base.Playing}
-	next.Position = base.position(next.Effective, room.duration())
+	next := base
+	next.Revision = room.version() + 1
+	next.Effective = effective
+	// Advance to the shared transition time at the old rate before applying the command.
+	next.Position = base.position(effective, room.duration())
 	switch input.Command {
 	case "play":
 		waiting = nil
@@ -499,6 +533,14 @@ func (s *app) control(room *liveRoom, client *socketClient, input socketRequest)
 		waiting = nil
 	case "seek":
 		next.Position = min(room.duration(), max(0, input.Position))
+	case "rate":
+		switch input.Rate {
+		case .5, .75, 1, 1.25, 1.5, 1.75, 2:
+			next.Rate = input.Rate
+		default:
+			s.controlError(room, client, input, "请选择支持的播放倍速")
+			return
+		}
 	default:
 		s.controlError(room, client, input, "未知播放命令")
 		return
@@ -550,6 +592,9 @@ func (s *app) runMaintenance() {
 				}
 			}
 			s.mu.Lock()
+			if err := s.reapStoredMedia("", now); err != nil {
+				log.Printf("media maintenance failed (%T)", err)
+			}
 			for _, room := range s.rooms {
 				s.broadcastRoom(room.id)
 			}
